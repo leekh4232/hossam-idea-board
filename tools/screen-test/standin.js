@@ -1,0 +1,211 @@
+'use strict';
+// 앱의 Rust 명령을 대신하는 대역. 규칙은 src-tauri/src의 source.rs, ai.rs, evidence.rs, make.rs, store.rs, export.rs에서 옮겼다.
+// AI를 부르지 않고 파일도 쓰지 않는다. 「디스크」는 이 객체 안의 표다.
+const fs = require('fs'), path = require('path');
+const ROOT = path.join(__dirname, '../..');
+const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
+
+/* ---------- serde가 받는 모양 ---------- */
+// 빠지거나 형식이 다르면 던지고, 모르는 칸은 버린다.
+const bad = (at, want, v) => { throw new Error(`${at}: ${want}이어야 하는데 ${JSON.stringify(v)}`); };
+const text = (v, at) => typeof v === 'string' ? v : bad(at, '글', v);
+const yes = (v, at) => typeof v === 'boolean' ? v : bad(at, '참거짓', v);
+const real = (v, at) => typeof v === 'number' ? v : bad(at, '수', v);
+const int = (min, max) => (v, at) => Number.isInteger(v) && v >= min && v <= max ? v : bad(at, `${min}~${max}의 정수`, v);
+const u64 = int(0, Number.MAX_SAFE_INTEGER);
+const one = (...names) => (v, at) => names.includes(v) ? v : bad(at, names.join('/'), v);
+const list = shape => (v, at) => Array.isArray(v) ? v.map((x, n) => shape(x, `${at}[${n}]`)) : bad(at, '목록', v);
+const option = shape => Object.assign((v, at) => v === null || v === undefined ? null : shape(v, at), { missing: null });
+const omitted = shape => Object.assign((v, at) => v === null ? undefined : shape(v, at), { missing: undefined });
+const or = (shape, value) => Object.assign((v, at) => shape(v, at), { missing: value });
+function struct(fields) {
+  const shape = (v, at) => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) bad(at, '묶음', v);
+    return Object.fromEntries(Object.entries(fields).map(([key, field]) => {
+      if (v[key] !== undefined) return [key, field(v[key], `${at}.${key}`)];
+      if (!('missing' in field)) throw new Error(`${at}.${key}: 빠짐`);
+      return [key, structuredClone(field.missing)];
+    }));
+  };
+  return Object.assign(shape, { fields: Object.keys(fields) });
+}
+const AI = one('Claude Code', 'Codex');
+const SentPiece = struct({ source: or(text, ''), name: text, place: text, text: omitted(text) });
+const Material = struct({ kept: u64, sent: list(SentPiece) });
+const Choice = struct({ question: text, hints: list(text), material: omitted(Material) });
+const Ask = struct({ reflect: text, question: text, hints: list(text), others: list(Choice), material: omitted(Material), queued: omitted(text) });
+const PastWork = struct({ id: text, title: text, from: text, lines: list(text), fresh: yes });
+const TurnNote = struct({ id: text, text, group: text });
+const Turn = struct({ id: text, ask: Ask, answer: text, done: yes, notes: list(TurnNote) });
+const Talk = struct({ topic: text, skipped: list(text), skipped_sourced: or(list(Choice), []), turns: list(Turn), now: option(Ask), past: or(list(PastWork), []), queue: or(list(Ask), []) });
+const Item = struct({ id: text, text, pinned: yes, ai: or(yes, false) });
+const PendingItem = struct({ id: text, text, ai: or(yes, false) });
+const Group = struct({ id: text, name: text, named_by: one('ai', 'human'), color: int(0, 255), note: struct({ x: real, y: real }), map: struct({ side: int(-128, 127) }), items: list(Item) });
+const Topic = struct({ title: text, skin: text, groups: list(Group), pending: list(PendingItem), calls: or(int(0, 2 ** 32 - 1), 0), draft: or(text, ''), talk: option(Talk) });
+const Settings = struct({ when: one('auto', 'button', 'each'), ai: AI, skin: or(text, ''), view: or(one('note', 'map'), 'note') });
+const Edit = struct({ place: text, text });
+const Excerpt = struct({ id: text, kind: one('text', 'note', 'code', 'output'), place: text, text, picked: yes, edit: option(Edit), allowed: or(list(AI), []) });
+const Origin = struct({ from: one('file', 'url', 'paste'), format: text, at: text });
+const Source = struct({ id: text, origin: or(Origin, { from: 'paste', format: '', at: '' }), alias: text, using: yes, read_at: u64, notes: or(list(text), []), pieces: list(Excerpt) });
+const Seen = struct({ source: text, piece: text, name: text, place: text, text });
+const Passage = struct({ source: text, name: text, place: text, text });
+const KIND = one('prompt', 'doc', 'slides');
+const Draft = struct({ id: text, kind: KIND, title: text, made_at: u64, ai: AI, text, sent: list(Passage), groups: list(text), board: text });
+const any = v => v;
+// 견줄 Rust 구조체. --check에서 칸 이름이 같은지 본다.
+const SHAPES = {
+  'store.rs': { SentPiece, Material, Choice, Ask, PastWork, TurnNote, Turn, Talk, Item, PendingItem, Group, Topic, Settings },
+  'source.rs': { Edit, Excerpt, Origin, Source, Seen }, 'evidence.rs': { Passage }, 'make.rs': { Draft },
+};
+
+/* ---------- 규칙 ---------- */
+const TALK_RECENT = 5, WITHHELD = '(보내지 않는 자료를 근거로 한 질문)';
+const TALK_MATERIAL = { chars: 8000, pieces: 12 }, MAKE_LIMIT = { chars: 12000, pieces: 200 };
+const length = s => [...s].length;
+const holds = (limit, passages) => passages.length <= limit.pieces && passages.reduce((n, p) => n + length(p.name) + length(p.place) + length(p.text), 0) <= limit.chars;
+const same = (a, b) => Passage.fields.every(key => a[key] === b[key]);
+const tidy = (s, max) => { const line = s.split(/\s+/).filter(Boolean).join(' '), c = [...line]; return c.length <= max ? line : c.slice(0, max - 1).join('') + '…'; };
+const tidyList = (texts, count) => texts.map(s => tidy(s, 200)).filter(Boolean).slice(0, count);
+// hide_secrets 가운데 시험에 쓰는 전자우편과 전화번호만 옮겼다.
+const hide = s => s.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g, '(가림)').replace(/\b01[016789][-. ]?\d{3,4}[-. ]?\d{4}\b/g, '(가림)');
+const known = (numbers, sent) => Array.from({ length: sent }, (_, n) => n + 1).filter(n => numbers.includes(n));
+const shown = p => p.edit || p;
+
+class Standin {
+  // answers: { talk: [...], make: [...] } 부른 차례대로 줄 AI의 답. picks: 파일 고르기의 답, pastes: 붙여 넣은 글 -> 조각
+  constructor({ answers, picks, pastes, wait = 400 }) {
+    Object.assign(this, { answers, picks, pastes, wait, disk: new Map(), times: new Map(), fresh: new Map(), log: [], lastId: 0, picked: null, saved: [] });
+  }
+  put(file, data) { this.disk.set(file, JSON.stringify(data)); this.times.set(file, Date.now()); }
+  get(file) { return this.disk.has(file) ? JSON.parse(this.disk.get(file)) : null; }
+  kept(folder, topic) { return [...this.disk.keys()].filter(f => f.startsWith(`${folder}/${topic}/`)).sort().map(f => this.get(f)); }
+  file(folder, ...ids) { for (const id of ids) if (!/^[A-Za-z0-9-]+$/.test(id)) throw new Error(`번호가 올바르지 않습니다. ${id}`); return `${folder}/${ids.join('/')}`; }
+  allowed(topic, ai) {
+    return this.kept('sources', topic).filter(s => s.using).flatMap(s => s.pieces.filter(p => p.picked && p.allowed.includes(ai)).map(p => ({ source: s.id, name: s.alias, place: shown(p).place, text: shown(p).text })));
+  }
+  add(origin, name, pieces) {
+    const read_at = this.lastId = Math.max(Date.now(), this.lastId + 1), id = `s${read_at}`;
+    this.fresh.set(id, origin);
+    return { id, origin, alias: tidy(hide(name), 120), using: true, read_at, notes: [], pieces: pieces.map((p, n) => ({ id: `p${n + 1}`, ...p, picked: p.kind === 'note', edit: null, allowed: [] })) };
+  }
+  // 화면이 부른 것. 받은 것과 돌려준 것을 기록한다. 실패는 앱처럼 까닭만 돌려준다.
+  async invoke(command, raw) {
+    const entry = { command, args: raw }; this.log.push(entry);
+    try {
+      const run = COMMANDS[command]; if (!run) throw new Error(`대역에 없는 명령 ${command}`);
+      const args = run.shape ? run.shape(raw || {}, command) : raw;
+      entry.reply = await run.call(this, args, entry) ?? null;
+      return { ok: entry.reply };
+    } catch (e) { entry.error = e.reason || String(e.message || e); return { err: entry.error }; }
+  }
+}
+const refuse = reason => { throw Object.assign(new Error(), { reason }); };
+const failure = reason => refuse({ kind: 'other', text: reason });
+const later = ms => new Promise(done => setTimeout(done, ms));
+
+function withhold(request, passages) {
+  const stopped = asked => {
+    if (!asked || !('basis' in asked)) return false;
+    const { basis } = asked; delete asked.basis;
+    return !basis.every(c => passages.some(p => p.source === c.source && p.text === c.text));
+  };
+  request.skipped_questions = request.skipped_questions.filter(q => !stopped(q)).map(q => q.question);
+  for (const turn of [...request.recent_turns, request.latest]) if (stopped(turn)) turn.question = WITHHELD;
+}
+const cite = (passages, basis) => {
+  const numbers = known(basis, passages.length);
+  const sent = passages.map((p, n) => ({ source: p.source, name: p.name, place: p.place, ...(numbers.includes(n + 1) ? { text: p.text } : {}) }));
+  return { kept: passages.length, sent: [...sent.filter(p => 'text' in p), ...sent.filter(p => !('text' in p))] };
+};
+const command = (fields, run) => Object.assign(run, { shape: struct(fields) });
+const COMMANDS = {
+  move_old_board: command({}, () => null),
+  load_settings: command({}, function () { return { data: this.get('settings'), kept: null }; }),
+  save_settings: command({ settings: Settings }, function ({ settings }) { this.put('settings', settings); }),
+  installed_ais: command({}, () => ({ claude: true, codex: true })),
+  list_topics: command({}, function () {
+    const topics = [...this.disk.keys()].filter(f => f.startsWith('topics/')).map(f => {
+      const t = this.get(f), texts = [...t.groups.flatMap(g => [g.name, ...g.items.map(i => i.text)]), ...t.pending.map(i => i.text)];
+      return { id: f.slice(7), title: t.title, answers: t.talk ? t.talk.turns.length : 0, modified: this.times.get(f), text: texts.join('\n') };
+    });
+    return { topics: topics.sort((a, b) => b.modified - a.modified), problems: [] };
+  }),
+  load_topic: command({ id: text }, function ({ id }) { return this.get(this.file('topics', id)) || refuse('주제 파일이 없습니다.'); }),
+  save_topic: command({ id: text, topic: Topic }, function ({ id, topic }) { this.put(this.file('topics', id), topic); }),
+  find_past: command({ search: u64, topic: text, words: text }, () => []),
+  stop_past: command({ search: u64 }, () => null),
+  stop_ai: command({ call: u64 }, () => null),
+  ask_talk: command({ ai: AI, call: u64, topic: text, request: any }, async function ({ ai, topic, request: asked }, entry) {
+    const request = structuredClone(asked);
+    for (const key of ['recent_turns', 'skipped_questions']) request[key] = request[key].slice(-TALK_RECENT);
+    const passages = this.allowed(topic, ai);
+    withhold(request, passages);
+    if (!holds(TALK_MATERIAL, passages)) throw new Error('대역은 관련된 발췌만 고르는 규칙을 옮기지 않았다');
+    if (passages.length) Object.assign(request, { materials: passages.map((p, n) => ({ id: n + 1, name: p.name, place: p.place, text: p.text })), materials_omitted: 0 });
+    else delete request.materials_first;
+    entry.toAi = request;  // AI가 받았을 내용
+    await later(this.wait);
+    const raw = this.answers.talk.shift() || failure('대역에 남은 대화의 답이 없습니다.');
+    const notes = [...raw.to_existing.map(g => [g.group_id, null, g.notes]), ...raw.new_groups.map(g => [null, tidy(g.name, 40), g.notes])]
+      .flatMap(([group_id, name, texts]) => tidyList(texts, 5).map(s => ({ group_id, name, text: s }))).slice(0, request.latest ? 5 : 0);
+    const choice = q => ({ question: tidy(q.question, 300), hints: tidyList(q.hints, 3), ...(passages.length ? { material: cite(passages, q.basis || []) } : {}) });
+    return { notes, ask: { reflect: request.latest ? tidy(raw.reflect, 300) : '', ...choice(raw), others: raw.others.map(choice).filter(q => q.question).slice(0, 3) } };
+  }),
+  make_draft: command({ ai: AI, call: u64, topic: text, kind: KIND, title: text, passages: list(Passage), undecided: list(text) }, async function ({ ai, topic, kind, title, passages, undecided }, entry) {
+    const allowed = this.allowed(topic, ai);
+    if (passages.some(p => p.source && !allowed.some(a => same(a, p)))) failure('고른 자료의 발췌가 화면에 보인 것과 달라 보내지 않았습니다. 만들기를 다시 열어 확인해 주세요.');
+    if (!holds(MAKE_LIMIT, passages)) failure('보낼 글을 줄여 주세요.');
+    entry.toAi = { kind, topic: title, evidence: passages.map((p, n) => ({ id: n + 1, name: p.name, place: p.place, text: p.text })), undecided };
+    await later(this.wait);
+    const raw = structuredClone(this.answers.make.shift() || failure('대역에 남은 초안이 없습니다.'));
+    const clean = (items, count) => items.map(i => {
+      const basis = i.mark === 'evidence' ? known(i.basis, passages.length) : [];
+      return { text: tidy(i.text, 600), mark: i.mark === 'evidence' && !basis.length ? 'suggestion' : i.mark, basis };
+    }).filter(i => i.text).slice(0, count);
+    const sections = raw.sections.slice(0, 20).map(s => ({ heading: tidy(s.heading, 80), style: s.style, items: clean(s.items, 12), notes: clean(s.notes, 4) }));
+    return { title: tidy(raw.title, 80), sections: sections.filter(s => s.items.length) };
+  }),
+  list_drafts: command({ topic: text }, function ({ topic }) { return { items: this.kept('drafts', topic), problems: [] }; }),
+  save_draft: command({ topic: text, draft: Draft }, function ({ topic, draft }) { this.put(this.file('drafts', topic, draft.id), draft); }),
+  delete_draft: command({ topic: text, id: text }, function ({ topic, id }) { this.disk.delete(this.file('drafts', topic, id)); }),
+  pick_source: command({}, function () { const p = this.picks.shift(); return p ? this.add(p.origin, p.name, p.pieces) : null; }),
+  paste_source: command({ name: text, text }, function ({ name, text: pasted }) {
+    const pieces = this.pastes.get(pasted.trim()) || refuse('대역이 모르는 글입니다.');
+    return this.add({ from: 'paste', format: /^#/m.test(pasted) ? 'md' : 'txt', at: '' }, name.trim() || '붙여 넣은 글', pieces);
+  }),
+  list_sources: command({ topic: text }, function ({ topic }) { return { items: this.kept('sources', topic), problems: [] }; }),
+  hide_in: command({ texts: list(text) }, ({ texts }) => texts.map(hide)),
+  save_source: command({ topic: text, source: Source }, function ({ topic, source }) {
+    const file = this.file('sources', topic, source.id), origin = this.fresh.get(source.id), old = origin ? null : this.get(file) || refuse('보관한 사본이 없습니다.');
+    source.alias = tidy(hide(source.alias), 120);
+    for (const { edit } of source.pieces) if (edit) { edit.place = hide(edit.place); edit.text = hide(edit.text); }
+    const keep = old && source.using && old.using && source.alias === old.alias ? old.pieces : [];
+    for (const p of source.pieces) {
+      const was = keep.find(o => o.id === p.id && o.picked && p.picked && shown(o).place === shown(p).place && shown(o).text === shown(p).text);
+      p.allowed = was ? was.allowed : [];
+    }
+    source.origin = origin || old.origin;
+    this.put(file, source); this.fresh.delete(source.id);
+    return source;
+  }),
+  allow_sources: command({ topic: text, ai: AI, seen: list(Seen) }, function ({ topic, ai, seen }) {
+    const sources = this.kept('sources', topic); let matched = 0;
+    for (const s of sources.filter(o => o.using)) for (const p of s.pieces.filter(o => o.picked)) {
+      if (!seen.some(v => v.source === s.id && v.piece === p.id && v.name === s.alias && v.place === shown(p).place && v.text === shown(p).text)) continue;
+      matched++; if (!p.allowed.includes(ai)) p.allowed.push(ai);
+    }
+    if (matched !== seen.length) refuse('보관한 발췌가 화면에 보인 것과 달라 확인을 저장하지 않았습니다. 다시 열어 확인해 주세요.');
+    for (const s of sources) this.put(this.file('sources', topic, s.id), s);
+    return sources;
+  }),
+  pick_export: command({ name: text, kind: text }, function ({ name, kind }) { this.picked = `${name}.${kind}`; return true; }),
+  write_export: function (raw) {
+    if (!raw || !Array.isArray(raw.bytes)) refuse('파일의 내용을 받지 못했습니다.');
+    const name = this.picked || refuse('저장할 곳을 고르지 않았습니다.'); this.picked = null;
+    this.saved.push({ name, text: Buffer.from(raw.bytes).toString('utf8') });
+    return `/시험/${name}`;
+  },
+};
+// 이 흐름에서 쓰지 않아 대역에 없는 명령
+const LEFT_OUT = ['ask_ai', 'fetch_source', 'reread_source', 'delete_source'];
+module.exports = { Standin, SHAPES, COMMANDS, LEFT_OUT, WITHHELD, ROOT, read };

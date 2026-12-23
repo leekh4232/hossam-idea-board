@@ -64,7 +64,7 @@ const any = v => v;
 const SHAPES = {
   'store.rs': { SentPiece, Material, Choice, Ask, PastWork, TurnNote, Turn, Talk, Imported, Item, PendingItem, Group, Topic, Settings },
   'source.rs': { Edit, Excerpt, Chat, Origin, Source, Seen }, 'evidence.rs': { Passage }, 'make.rs': { Draft },
-  'chat.rs': { Head }, 'digest.rs': { Found, Step, Digest },
+  'chat.rs': { Head }, 'digest.rs': { Found, Dropped, Step, Digest },
 };
 
 /* ---------- 규칙 ---------- */

@@ -11,13 +11,15 @@ export PLAYWRIGHT_CORE=<playwright-core 폴더>
 node tools/screen-test/run.js --check
 node tools/screen-test/run.js
 node tools/screen-test/run-chat.js
+node tools/screen-test/run-follow.js
 ```
 
 - `--check`: 앱의 화면을 열지 않고 대역의 명령과 칸 이름이 Rust 코드와 같은지, 입력과 재는 함수가 듣는지 확인. 약 3초
 - `run.js`: 자료, 대화, 만들기의 흐름. 약 20초
 - `run-chat.js`: 묶음에서 대화 고르기, 정리, 나누기와 재개, 보드에 추가, 이어 가기. 자료는 파일 안에 지어내 둠
+- `run-follow.js`: 면을 아래로 내린 채 AI를 부를 때의 진행 안내, 통합에서 빠진 질문과 답이 나온 것으로 보이는 질문에서 이어 가기, 앞 버전의 정리 열기. 약 12초
 - 앞 단계가 멈추면 준비해 둔 상태에서 다음 단계를 이어 봄
-- 결과 위치: `notes/screen-test/`(Git 제외)의 `run/`과 `run-chat/`. 단계별 그림, 대역이 받은 요청(`requests.json`), 맞고 틀린 목록(`result.json`)
+- 결과 위치: `notes/screen-test/`(Git 제외)의 `run/`, `run-chat/`, `run-follow/`. 단계별 그림, 대역이 받은 요청(`requests.json`), 맞고 틀린 목록(`result.json`)
 - `run.js`에 필요한 자료: `tools/measure-talk`, `tools/measure-make`의 측정 결과와 `notes/read-test`의 지어낸 파일. 모두 Git 제외라 측정한 컴퓨터에만 있음
 
 ## 한계

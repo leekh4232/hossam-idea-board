@@ -233,7 +233,7 @@ async function checkTools() {
   }
   // 흐름에서 찾는 글이 화면의 코드에 있는지
   const ui = ['index.html', 'app.js', 'source.js', 'make.js', 'chat.js'].map(f => read(`ui/${f}`)).join('\n');
-  const flowOf = file => read(`tools/screen-test/${file}`).split('async function flow')[1].split('function seeded')[0], body = flowOf('run.js') + flowOf('run-chat.js');
+  const flowOf = file => read(`tools/screen-test/${file}`).split('async function flow')[1].split('function seeded')[0], body = flowOf('run.js') + flowOf('run-chat.js') + flowOf('run-follow.js');
   const labels = [...body.matchAll(/(?:(?<!keyboard\.)press|title|getByLabel)\('([^']+)'|name: '([^']+)'/g)].map(m => m[1] || m[2]).filter(label => !/\d/.test(label));
   for (const label of new Set(labels)) assert.ok(ui.includes(label), `화면에 없는 글: ${label}`);
   // 준비해 둔 상태를 대역의 규칙으로 읽고, 보내기, 중단, 되살리기를 거친다.

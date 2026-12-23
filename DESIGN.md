@@ -836,7 +836,12 @@ npm run build
 - WebView2가 없는 윈도우: 설치 파일에 든 작은 설치 도구가 인터넷에서 받아 설치함
 - 서명: 유료 서명 없음. 맥은 서명 칸만 채운 임시 서명(ad-hoc)을 씀. 경고를 여는 방법은 `README.md`에 있음
 - 언어: 맥의 저장 창이 한국어로 나오도록 `src-tauri/Info.plist`에 앱의 언어를 한국어로 적음. 고친 뒤의 창은 확인하지 않음
-- 만드는 곳: `.github/workflows/installers.yml`. 사람이 실행할 때만 돌고, 결과는 14일 동안 실행 결과물로만 남음. 릴리스는 만들지 않음
+- 만드는 곳: `.github/workflows/installers.yml`. 두 운영체제에서 자동 시험과 화면 코드의 문법 검사를 거친 뒤 만듦
+- 수동 실행: 결과가 14일 동안 실행 결과물로만 남음
+- `v*` 태그 push: 태그와 앱의 버전이 같고 두 설치 파일이 모두 만들어졌을 때만 GitHub 릴리스를 공개함. 릴리스 글은 `.github/release-notes.md`임
+- 파일 이름: `hossam-idea-board-macos-arm64.dmg`, `hossam-idea-board-windows-x64-setup.exe`. 소개 페이지와 README가 최신 릴리스의 파일을 바로 받도록 버전을 넣지 않음
+- 버전을 적는 곳: `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`
+- 소개 페이지: `docs/`를 GitHub Pages로 https://hib.hossam.kr 에 공개함
 
 ### 윈도우에서 다른 점
 

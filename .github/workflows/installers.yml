@@ -1,7 +1,10 @@
 name: 설치 파일 만들기
 
-# 사람이 실행할 때만 돈다. 결과는 실행 결과물로만 남기고 릴리스는 만들지 않는다.
-on: workflow_dispatch
+# 수동 실행은 결과를 실행 결과물로만 남긴다. v* 태그를 올리면 두 운영체제가 모두 성공했을 때만 릴리스를 공개한다.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
 
 permissions:
   contents: read
@@ -17,10 +20,15 @@ jobs:
         include:
           - name: macos
             runner: macos-latest
-            file: dmg/*.dmg
+            made: dmg/*.dmg
+            file: hossam-idea-board-macos-arm64.dmg
           - name: windows
             runner: windows-latest
-            file: nsis/*-setup.exe
+            made: nsis/*-setup.exe
+            file: hossam-idea-board-windows-x64-setup.exe
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
         with:
@@ -28,12 +36,57 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: lts/*
+      - name: 태그와 앱의 버전 견주기
+        if: github.ref_type == 'tag'
+        run: |
+          for version in "$(node -p "require('./package.json').version")" \
+                         "$(node -p "require('./src-tauri/tauri.conf.json').version")" \
+                         "$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -1)"; do
+            if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+              echo "::error::태그 $GITHUB_REF_NAME 와 앱의 버전 $version 이 다름"
+              exit 1
+            fi
+          done
+      - name: 화면 코드의 문법 검사
+        run: |
+          for file in ui/*.js; do node --check "$file"; done
+          # 화면 코드는 전역을 함께 쓰므로, 이어 붙여서 파일끼리 겹치는 이름도 찾는다.
+          cat ui/*.js > "$RUNNER_TEMP/ui.js"
+          node --check "$RUNNER_TEMP/ui.js"
       - run: npm ci
       # 러너에 들어 있는 Rust를 쓴다. --locked는 Cargo.lock에 적힌 버전만 쓰게 한다.
+      - name: 자동 시험
+        run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml
       - run: npm run build -- -- --locked
+      - name: 버전 없는 이름으로 바꾸기
+        run: mv src-tauri/target/release/bundle/${{ matrix.made }} "${{ matrix.file }}"
       - uses: actions/upload-artifact@v7
         with:
           name: hossam-idea-board-${{ matrix.name }}
-          path: src-tauri/target/release/bundle/${{ matrix.file }}
+          path: ${{ matrix.file }}
           if-no-files-found: error
           retention-days: 14
+
+  release:
+    name: 릴리스 공개
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+      - run: >
+          gh release create "$GITHUB_REF_NAME" --verify-tag
+          --title "Hossam Idea Board ${GITHUB_REF_NAME#v}"
+          --notes-file .github/release-notes.md
+          files/hossam-idea-board-macos-arm64.dmg
+          files/hossam-idea-board-windows-x64-setup.exe
+        env:
+          GH_TOKEN: ${{ github.token }}

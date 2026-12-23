@@ -1,8 +1,12 @@
 # Hossam Idea Board
 
+- 소개 페이지: [hib.hossam.kr](https://hib.hossam.kr)
+- 맥용 내려받기: [hossam-idea-board-macos-arm64.dmg](https://github.com/leekh4232/hossam-idea-board/releases/latest/download/hossam-idea-board-macos-arm64.dmg)
+- 윈도우용 내려받기: [hossam-idea-board-windows-x64-setup.exe](https://github.com/leekh4232/hossam-idea-board/releases/latest/download/hossam-idea-board-windows-x64-setup.exe)
+
 로컬 AI(Claude Code 또는 Codex)의 질문에 답하면 AI가 핵심을 뽑아 보드에 붙이고, 사람이 포스트잇 보드와 마인드맵에서 다듬는 맥·윈도우 앱임. 단어를 바로 적어 묶을 수도 있고, 자료를 근거로 대화하거나 지난 AI 채팅을 정리해 생각을 이어 갈 수도 있음
 
-지금은 개발 중이며 내려받을 수 있는 릴리스는 아직 없음. 자세한 규칙과 만드는 순서는 [설계 문서](DESIGN.md)에 있음
+첫 공개 버전은 0.0.1이며, 버전마다의 파일은 [릴리스](https://github.com/leekh4232/hossam-idea-board/releases)에 있음. 보완할 점은 [GitHub 이슈](https://github.com/leekh4232/hossam-idea-board/issues)로 받음. 자세한 규칙과 만드는 순서는 [설계 문서](DESIGN.md)에 있음
 
 ## 필요한 것
 

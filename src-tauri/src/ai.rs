@@ -1,5 +1,6 @@
 //! 이 컴퓨터의 Claude Code나 Codex를 한 번 불러 글을 묶거나 다음 질문을 받는다. 옵션의 근거는 tools/measure-ai/README.md에 있다.
 
+use crate::deck::CONTINUING;
 use crate::digest::{DIGESTING, IMAGINING, MERGING};
 use crate::evidence::{self, Budget, Chosen, Passage};
 use crate::make::MAKING;
@@ -297,7 +298,7 @@ pub fn stop_all() {
 
 /// 이 앱이나 측정 도구가 AI에 보낸 글이면 true다.
 pub fn is_own_prompt(text: &str) -> bool {
-    [GROUPING, TALK, MAKING, DIGESTING, MERGING, IMAGINING].iter().any(|job| {
+    [GROUPING, TALK, MAKING, CONTINUING, DIGESTING, MERGING, IMAGINING].iter().any(|job| {
         let first_line = job.prompt.lines().next().unwrap_or(job.prompt);
         text.trim_start().starts_with(first_line)
     })

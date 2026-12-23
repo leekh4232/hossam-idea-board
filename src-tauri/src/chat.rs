@@ -9,6 +9,7 @@
 //!   발화는 `sender`(human, assistant)와 `content`(`type`이 text인 것의 `text`)나 `text`를 갖는다.
 
 use crate::ai::tidy;
+use crate::guard;
 use crate::past::hide_secrets;
 use crate::read::{self, Kind, Line, Piece, Reading, Who, TOO_LARGE};
 use regex::Regex;
@@ -17,8 +18,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::fmt;
-use std::fs::File;
 use std::io::{BufReader, Read};
+use std::path::Path;
 use std::sync::LazyLock;
 use zip::ZipArchive;
 
@@ -142,7 +143,7 @@ fn open_each(path: &str, mut work: impl FnMut(&str, &mut dyn Read) -> serde_json
         left = json.get_ref().limit().checked_sub(1).ok_or(TOO_LARGE)?;
         result.map_err(|_| UNKNOWN.to_string())
     };
-    let mut file = File::open(path).map_err(|e| format!("파일을 읽지 못했습니다. {e}"))?;
+    let mut file = guard::open(Path::new(path), None)?;
     if !path.to_lowercase().ends_with(".zip") {
         return read_one("", &mut file);
     }

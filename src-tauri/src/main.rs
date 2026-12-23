@@ -3,13 +3,17 @@
 mod ai;
 mod chat;
 mod credential;
+mod deck;
 mod digest;
 mod evidence;
 mod export;
 mod feedback;
+mod folder;
+mod guard;
 mod make;
 mod past;
 mod read;
+mod slidev;
 mod source;
 mod store;
 
@@ -36,6 +40,7 @@ fn main() {
         .manage(source::Fresh::default())
         .manage(source::Bundle::default())
         .manage(feedback::Feedback::default())
+        .manage(deck::Planned::default())
         .invoke_handler(tauri::generate_handler![
             store::move_old_board,
             store::list_topics,
@@ -62,6 +67,15 @@ fn main() {
             feedback::cancel_feedback,
             feedback::sign_out_feedback,
             feedback::open_feedback_page,
+            folder::pick_folder,
+            folder::list_folders,
+            folder::scan_folder,
+            folder::forget_folder,
+            folder::read_folder_file,
+            folder::search_folder,
+            deck::plan_deck,
+            deck::continue_deck,
+            deck::split_deck,
             make::make_draft,
             make::list_drafts,
             make::save_draft,

@@ -32,6 +32,8 @@ pub enum Kind {
     Prompt,
     Doc,
     Slides,
+    /// 등록한 폴더의 슬라이드에 이어 쓴 것. deck.rs가 만든다.
+    Deck,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -98,13 +100,7 @@ pub async fn make_draft(
     passages: Vec<Passage>,
     undecided: Vec<String>,
 ) -> Result<Made, Failure> {
-    let allowed = source::allowed(&app, &topic, ai)?;
-    if passages.iter().any(|passage| !passage.source.is_empty() && !allowed.contains(passage)) {
-        return Err("고른 자료의 발췌가 화면에 보인 것과 달라 보내지 않았습니다. 만들기를 다시 열어 확인해 주세요.".to_string().into());
-    }
-    if !LIMIT.holds(&passages) {
-        return Err(format!("한 번에 {}개, {}자까지 보낼 수 있습니다. 보낼 글을 줄여 주세요.", LIMIT.pieces, LIMIT.chars).into());
-    }
+    check_sent(&app, &topic, ai, &passages, &[])?;
     let request = json!({
         "kind": kind, "topic": title, "evidence": evidence::numbered(&passages), "undecided": undecided,
     });
@@ -122,6 +118,19 @@ pub async fn make_draft(
         return Err(format!("{}가 초안의 내용을 주지 않았습니다.", ai.label()).into());
     }
     Ok(made)
+}
+
+/// 자료에서 온 글이 지금 이 AI로 보내도 된다고 확인된 것과 같고, 모두 한도 안인지 본다. shown은 보관하지 않고 화면에만 보인 글이다.
+pub fn check_sent(app: &AppHandle, topic: &str, ai: Ai, passages: &[Passage], shown: &[Passage]) -> Result<(), String> {
+    let allowed = source::allowed(app, topic, ai)?;
+    let known = |passage: &Passage| passage.source.is_empty() || allowed.contains(passage) || shown.contains(passage);
+    if !passages.iter().all(known) {
+        return Err("고른 자료의 발췌가 화면에 보인 것과 달라 보내지 않았습니다. 만들기를 다시 열어 확인해 주세요.".into());
+    }
+    if !LIMIT.holds(passages) {
+        return Err(format!("한 번에 {}개, {}자까지 보낼 수 있습니다. 보낼 글을 줄여 주세요.", LIMIT.pieces, LIMIT.chars));
+    }
+    Ok(())
 }
 
 /// 보내지 않은 번호는 버린다. 남은 번호가 없거나 과거의 AI 제안에 기댔으면 근거가 아니라 AI의 제안으로 본다.

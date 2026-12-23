@@ -1,0 +1,27 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["title", "slides"],
+  "properties": {
+    "title": { "type": "string" },
+    "slides": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["layout", "markdown", "notes", "basis", "suggested", "undecided"],
+        "properties": {
+          "layout": { "type": "string" },
+          "markdown": { "type": "string" },
+          "notes": { "type": "string" },
+          "basis": {
+            "type": "array",
+            "items": { "type": "integer" }
+          },
+          "suggested": { "type": "boolean" },
+          "undecided": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

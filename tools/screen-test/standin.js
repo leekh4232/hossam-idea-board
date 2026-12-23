@@ -48,11 +48,12 @@ const WHO = omitted(one('me', 'ai', 'unknown'));
 const Edit = struct({ place: text, text });
 const Excerpt = struct({ id: text, kind: one('text', 'note', 'code', 'output'), place: text, text, picked: yes, edit: option(Edit), allowed: or(list(AI), []), who: WHO });
 const Chat = struct({ service: option(one('ChatGPT', 'Claude')), time: option(u64) });
-const Origin = struct({ from: one('file', 'url', 'paste'), format: text, at: text });
-const Source = struct({ id: text, origin: or(Origin, { from: 'paste', format: '', at: '' }), alias: text, using: yes, read_at: u64, notes: or(list(text), []), pieces: list(Excerpt), chat: omitted(Chat) });
+const InFolder = struct({ root: text, path: text });
+const Origin = struct({ from: one('file', 'url', 'paste'), format: text, at: text, folder: omitted(InFolder) });
+const Source = struct({ id: text, origin: or(Origin, { from: 'paste', format: '', at: '' }), alias: text, using: yes, read_at: u64, notes: or(list(text), []), pieces: list(Excerpt), chat: omitted(Chat), blocked: omitted(text) });
 const Seen = struct({ source: text, piece: text, name: text, place: text, text, who: WHO });
 const Passage = struct({ source: text, name: text, place: text, text, who: WHO });
-const KIND = one('prompt', 'doc', 'slides');
+const KIND = one('prompt', 'doc', 'slides', 'deck');
 const Draft = struct({ id: text, kind: KIND, title: text, made_at: u64, ai: AI, text, sent: list(Passage), groups: list(text), board: text });
 const Head = struct({ file: text, at: u64, service: one('ChatGPT', 'Claude'), title: text, time: option(u64) });
 const Found = struct({ sort: one('idea', 'decision', 'suggestion', 'question'), text, basis: list(u64), outdated: or(yes, false) });
@@ -63,7 +64,7 @@ const any = v => v;
 // 견줄 Rust 구조체. --check에서 칸 이름이 같은지 본다.
 const SHAPES = {
   'store.rs': { SentPiece, Material, Choice, Ask, PastWork, TurnNote, Turn, Talk, Imported, Item, PendingItem, Group, Topic, Settings },
-  'source.rs': { Edit, Excerpt, Chat, Origin, Source, Seen }, 'evidence.rs': { Passage }, 'make.rs': { Draft },
+  'source.rs': { Edit, Excerpt, Chat, InFolder, Origin, Source, Seen }, 'evidence.rs': { Passage }, 'make.rs': { Draft },
   'chat.rs': { Head }, 'digest.rs': { Found, Dropped, Step, Digest },
 };
 
@@ -262,6 +263,7 @@ const COMMANDS = {
     return this.add({ from: 'paste', format: /^#/m.test(pasted) ? 'md' : 'txt', at: '' }, name.trim() || '붙여 넣은 글', pieces);
   }),
   list_sources: command({ topic: text }, function ({ topic }) { return { items: this.kept('sources', topic), problems: [] }; }),
+  list_folders: command({ topic: text }, () => ({ items: [], problems: [] })),
   hide_in: command({ texts: list(text) }, ({ texts }) => texts.map(hide)),
   save_source: command({ topic: text, source: Source }, function ({ topic, source }) {
     const file = this.file('sources', topic, source.id), origin = this.fresh.get(source.id), old = origin ? null : this.get(file) || refuse('보관한 사본이 없습니다.');
@@ -295,5 +297,5 @@ const COMMANDS = {
   },
 };
 // 이 흐름에서 쓰지 않아 대역에 없는 명령
-const LEFT_OUT = ['ask_ai', 'fetch_source', 'reread_source', 'delete_source', 'paste_chat', 'open_feedback', 'save_feedback', 'feedback_login', 'send_feedback', 'cancel_feedback', 'sign_out_feedback', 'open_feedback_page'];
+const LEFT_OUT = ['ask_ai', 'fetch_source', 'reread_source', 'delete_source', 'paste_chat', 'open_feedback', 'save_feedback', 'feedback_login', 'send_feedback', 'cancel_feedback', 'sign_out_feedback', 'open_feedback_page', 'pick_folder', 'scan_folder', 'forget_folder', 'read_folder_file', 'search_folder', 'plan_deck', 'continue_deck', 'split_deck'];
 module.exports = { Standin, SHAPES, COMMANDS, LEFT_OUT, WITHHELD, ROOT, read };

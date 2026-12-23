@@ -8,13 +8,13 @@ use crate::ai::Ai;
 use crate::chat::{Head, Listing, Service, Wanted};
 use crate::digest::DIGESTS;
 use crate::evidence::Passage;
+use crate::guard;
 use crate::past::hide_secrets;
 use crate::read::{self, Kind, Reading, Who};
 use crate::store::{self, Kept};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::fs::{self, File};
-use std::io::{ErrorKind, Read};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -28,7 +28,7 @@ const MAX_NAME: usize = 120;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum From {
+pub enum From {
     File,
     Url,
     #[default]
@@ -37,10 +37,27 @@ enum From {
 
 /// 원본. at은 파일의 경로나 주소이며 이 컴퓨터에서만 쓰고 AI로 보내지 않는다.
 #[derive(Clone, Default, Serialize, Deserialize)]
-struct Origin {
-    from: From,
-    format: String,
-    at: String,
+pub struct Origin {
+    pub from: From,
+    pub format: String,
+    pub at: String,
+    /// 등록한 폴더에서 읽은 파일이면 있다. 다시 읽을 때도 그 폴더 밖으로 나가지 않는다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<InFolder>,
+}
+
+/// 등록한 폴더와, 그 폴더 기준의 상대 경로. 상대 경로는 `/`로 나눈다.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct InFolder {
+    pub root: String,
+    pub path: String,
+}
+
+impl Origin {
+    /// 원본이 읽지 않기로 한 자리에 있으면 그 까닭. 사본도 보내지 않는다.
+    fn blocked(&self) -> Option<String> {
+        matches!(self.from, From::File).then(|| guard::check_origin(Path::new(&self.at)).err())?
+    }
 }
 
 /// 사람이 고친 발췌. 이것이 있으면 뽑은 글 대신 이것을 보낸다.
@@ -51,13 +68,13 @@ struct Edit {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Excerpt {
-    id: String,
+pub struct Excerpt {
+    pub id: String,
     kind: Kind,
     place: String,
     text: String,
     /// 사람이 골라 확인한 발췌만 true다.
-    picked: bool,
+    pub picked: bool,
     #[serde(default)]
     edit: Option<Edit>,
     /// 이 글을 보내도 된다고 사람이 확인한 AI. 보관만 해서는 비어 있다.
@@ -80,7 +97,7 @@ impl Excerpt {
 
 /// 가져온 대화에만 있는 것. 묶음에서 읽지 못한 값은 비어 있다.
 #[derive(Clone, Default, Serialize, Deserialize)]
-struct Chat {
+pub struct Chat {
     service: Option<Service>,
     time: Option<u64>,
 }
@@ -90,22 +107,25 @@ pub struct Source {
     id: String,
     /// 화면에서 받은 값은 쓰지 않고, 저장할 때 기억해 둔 것으로 채운다.
     #[serde(default)]
-    origin: Origin,
+    pub origin: Origin,
     /// 보낼 때 쓸 이름. 처음에는 파일 이름이나 주소다.
     alias: String,
     /// 참조를 중단했으면 false다.
-    using: bool,
+    pub using: bool,
     read_at: u64,
     #[serde(default)]
     notes: Vec<String>,
-    pieces: Vec<Excerpt>,
+    pub pieces: Vec<Excerpt>,
     /// 내려받은 AI 대화이면 있다. 자료와 달리 질문과 만들기에는 보내지 않고, 정리할 때만 보낸다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     chat: Option<Chat>,
+    /// 원본이 읽지 않기로 한 자리에 있어 보내지 않는 까닭. 보관하지 않고 화면에 줄 때마다 새로 본다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<String>,
 }
 
 impl Source {
-    fn passage(&self, piece: &Excerpt) -> Passage {
+    pub fn passage(&self, piece: &Excerpt) -> Passage {
         let (place, text, who) = piece.shown();
         Passage { source: self.id.clone(), name: self.alias.clone(), place: place.into(), text: text.into(), who }
     }
@@ -123,11 +143,24 @@ pub struct Bundle(Mutex<String>);
 async fn pick_file(window: WebviewWindow, title: &str, kinds: &[&str]) -> Result<Option<PathBuf>, String> {
     let dialog = window.dialog().file().set_parent(&window).set_title(title).add_filter("읽을 수 있는 파일", kinds);
     let choice = apart(move || Ok(dialog.blocking_pick_file())).await?;
-    choice.map(|choice| choice.into_path().map_err(|e| e.to_string())).transpose()
+    let path = choice.map(|choice| choice.into_path().map_err(|e| e.to_string())).transpose()?;
+    if let Some(path) = &path {
+        guard::resolve(path)?;
+    }
+    Ok(path)
 }
 
 fn extension_of(path: &Path) -> String {
     path.extension().unwrap_or_default().to_string_lossy().to_lowercase()
+}
+
+/// 읽을 수 있는 자료의 형식. 확장자로만 본다.
+pub fn format_of(path: &Path) -> Option<&'static str> {
+    match extension_of(path).as_str() {
+        "markdown" => Some("md"),
+        "text" => Some("txt"),
+        extension => EXTENSIONS.into_iter().find(|&known| known == extension),
+    }
 }
 
 fn file_name_of(path: &Path) -> String {
@@ -138,14 +171,8 @@ fn file_name_of(path: &Path) -> String {
 #[tauri::command]
 pub async fn pick_source(window: WebviewWindow, fresh: State<'_, Fresh>) -> Result<Option<Source>, String> {
     let Some(path) = pick_file(window, "자료 고르기", &EXTENSIONS).await? else { return Ok(None) };
-    let extension = extension_of(&path);
-    let format = match extension.as_str() {
-        "markdown" => "md",
-        "text" => "txt",
-        known if EXTENSIONS.contains(&known) => known,
-        _ => return Err("MD, TXT, ipynb, PDF, docx 파일만 읽습니다.".into()),
-    };
-    let origin = Origin { from: From::File, format: format.into(), at: path.display().to_string() };
+    let format = format_of(&path).ok_or("MD, TXT, ipynb, PDF, docx 파일만 읽습니다.")?;
+    let origin = Origin { from: From::File, format: format.into(), at: path.display().to_string(), folder: None };
     add(fresh, origin, file_name_of(&path), None, None).await.map(Some)
 }
 
@@ -170,7 +197,7 @@ pub async fn pick_chat(
         return Err("ChatGPT나 Claude의 내보내기 묶음(ZIP, JSON)과 MD, TXT 파일만 읽습니다.".into());
     }
     if !["zip", "json"].contains(&extension.as_str()) {
-        let origin = Origin { from: From::File, format: "chat-text".into(), at };
+        let origin = Origin { from: From::File, format: "chat-text".into(), at, folder: None };
         return add(fresh, origin, name, None, Some(Chat::default())).await.map(|source| Some(PickedChat::Source(source)));
     }
     let asked = at.clone();
@@ -183,7 +210,7 @@ pub async fn pick_chat(
 #[tauri::command]
 pub async fn read_chat(fresh: State<'_, Fresh>, bundle: State<'_, Bundle>, head: Head) -> Result<Source, String> {
     let path = bundle.0.lock().unwrap().clone();
-    let origin = Origin { from: From::File, format: "chat".into(), at: path.clone() };
+    let origin = Origin { from: From::File, format: "chat".into(), at: path.clone(), folder: None };
     let wanted = serde_json::to_string(&Wanted { path, file: head.file, at: head.at }).map_err(|e| e.to_string())?;
     let chat = Chat { service: Some(head.service), time: head.time };
     add(fresh, origin, head.title, Some(wanted), Some(chat)).await
@@ -201,7 +228,7 @@ pub async fn fetch_source(fresh: State<'_, Fresh>, address: String) -> Result<So
     let address = read::web_address(&address)?;
     // 물음표 뒤에는 열쇠나 개인정보가 붙기도 해 보낼 이름에는 넣지 않는다.
     let name = format!("{}{}", address.host_str().unwrap_or_default(), address.path().trim_end_matches('/'));
-    let origin = Origin { from: From::Url, format: "url".into(), at: address.into() };
+    let origin = Origin { from: From::Url, format: "url".into(), at: address.into(), folder: None };
     add(fresh, origin, name, None, None).await
 }
 
@@ -227,7 +254,11 @@ pub async fn reread_source(app: AppHandle, topic: String, id: String) -> Result<
 
 #[tauri::command(async)]
 pub fn list_sources(app: AppHandle, topic: String) -> Result<Kept<Source>, String> {
-    store::list_kept(&store::kept_dir(&app, SOURCES, &topic)?)
+    let mut kept: Kept<Source> = store::list_kept(&store::kept_dir(&app, SOURCES, &topic)?)?;
+    for source in &mut kept.items {
+        source.blocked = source.origin.blocked();
+    }
+    Ok(kept)
 }
 
 /// 고친 글과 이름도 가린 뒤 저장하고, 저장한 그대로 돌려준다.
@@ -255,8 +286,10 @@ pub fn save_source(
         piece.allowed = same.map(|old| old.allowed.clone()).unwrap_or_default();
     }
     source.origin = new.or(kept.map(|old| old.origin)).unwrap_or_default();
+    source.blocked = None;
     store::save(&path, &source)?;
     fresh.0.lock().unwrap().remove(&source.id);
+    source.blocked = source.origin.blocked();
     Ok(source)
 }
 
@@ -279,7 +312,7 @@ pub fn allow_sources(app: AppHandle, topic: String, ai: Ai, seen: Vec<Seen>) -> 
     let seen: HashMap<(&str, &str), &Seen> =
         seen.iter().map(|seen| ((seen.source.as_str(), seen.piece.as_str()), seen)).collect();
     let (mut matched, mut changed) = (0, Vec::new());
-    for (n, source) in sources.iter_mut().enumerate().filter(|(_, source)| source.using) {
+    for (n, source) in sources.iter_mut().enumerate().filter(|(_, source)| source.using && source.blocked.is_none()) {
         let before = matched;
         for piece in source.pieces.iter_mut().filter(|piece| piece.picked) {
             let shown = seen.get(&(source.id.as_str(), piece.id.as_str()));
@@ -303,14 +336,14 @@ pub fn allow_sources(app: AppHandle, topic: String, ai: Ai, seen: Vec<Seen>) -> 
     Ok(sources)
 }
 
-/// 자료 가운데 이 AI로 보내도 된다고 확인한 발췌. 가져온 대화는 넣지 않는다. 부를 때마다 사본을 다시 읽어, 참조 중단과 삭제가 바로 듣는다.
+/// 자료 가운데 이 AI로 보내도 된다고 확인한 발췌. 가져온 대화는 넣지 않는다. 부를 때마다 사본을 다시 읽고 원본의 자리도 다시 보아, 참조 중단과 삭제가 바로 듣는다.
 pub fn allowed(app: &AppHandle, topic: &str, ai: Ai) -> Result<Vec<Passage>, String> {
     let Kept { items: sources, problems } = list_sources(app.clone(), topic.to_string())?;
     if !problems.is_empty() {
         return Err(problems.join(" "));
     }
     let mut passages = Vec::new();
-    for source in sources.iter().filter(|source| source.using && source.chat.is_none()) {
+    for source in sources.iter().filter(|source| source.using && source.chat.is_none() && source.blocked.is_none()) {
         for piece in source.pieces.iter().filter(|piece| piece.picked && piece.allowed.contains(&ai)) {
             passages.push(source.passage(piece));
         }
@@ -321,6 +354,9 @@ pub fn allowed(app: &AppHandle, topic: &str, ai: Ai) -> Result<Vec<Passage>, Str
 /// 가져온 대화 하나에서 고른 발화. ai가 있으면 그 AI로 보내도 된다고 확인한 것만 준다. 참조를 중단했으면 비어 있다.
 pub fn chat_passages(app: &AppHandle, topic: &str, id: &str, ai: Option<Ai>) -> Result<Vec<Passage>, String> {
     let chat = load(&source_file(app, topic, id)?)?;
+    if let Some(reason) = chat.origin.blocked() {
+        return Err(format!("{reason} 그래서 이 대화도 보내지 않습니다."));
+    }
     let sent = chat.pieces.iter().filter(|piece| chat.using && piece.picked && ai.is_none_or(|ai| piece.allowed.contains(&ai)));
     Ok(sent.map(|piece| chat.passage(piece)).collect())
 }
@@ -347,10 +383,18 @@ async fn add(
     chat: Option<Chat>,
 ) -> Result<Source, String> {
     let asked = origin.clone();
-    let Reading { pieces, notes } = apart(move || read_origin(&asked, text)).await?;
+    let reading = apart(move || read_origin(&asked, text)).await?;
+    Ok(new_source(&fresh, origin, &name, reading, chat))
+}
+
+/// 읽은 것을 아직 보관하지 않은 자료로 만들고 원본의 자리를 기억한다.
+pub fn new_source(fresh: &Fresh, origin: Origin, name: &str, reading: Reading, chat: Option<Chat>) -> Source {
+    let Reading { pieces, notes } = reading;
     let read_at = now_millis();
-    let id = format!("s{read_at}");
-    fresh.0.lock().unwrap().insert(id.clone(), origin.clone());
+    let mut waiting = fresh.0.lock().unwrap();
+    // 한꺼번에 여러 개를 만들어도 번호가 겹치지 않게 한다.
+    let id = (read_at..).map(|n| format!("s{n}")).find(|id| !waiting.contains_key(id)).unwrap();
+    waiting.insert(id.clone(), origin.clone());
     let pieces = pieces.into_iter().enumerate().map(|(n, piece)| Excerpt {
         id: format!("p{}", n + 1),
         kind: piece.kind,
@@ -363,38 +407,35 @@ async fn add(
         who: piece.who,
     });
     let pieces = pieces.collect();
-    Ok(Source { id, origin, alias: name_for(&name), using: true, read_at, notes, pieces, chat })
+    Source { id, origin, alias: name_for(name), using: true, read_at, notes, pieces, chat, blocked: None }
 }
 
-fn read_origin(origin: &Origin, text: Option<String>) -> Result<Reading, String> {
+pub fn read_origin(origin: &Origin, text: Option<String>) -> Result<Reading, String> {
     let input = match (text, &origin.from) {
         (Some(text), _) => text.into_bytes(),
-        (None, From::File) => read_file(Path::new(&origin.at))?,
+        (None, From::File) => read_file(Path::new(&origin.at), origin.folder.as_ref().map(|folder| Path::new(&folder.root)))?,
         (None, From::Url) => origin.at.clone().into_bytes(),
         (None, From::Paste) => return Err("붙여 넣은 글은 다시 읽을 원본이 없습니다.".into()),
     };
     read::read_apart(&origin.format, &input)
 }
 
-fn read_file(path: &Path) -> Result<Vec<u8>, String> {
-    let explain = |e: std::io::Error| match e.kind() {
-        ErrorKind::NotFound => format!("원본 파일이 없습니다. 옮겼거나 이름을 바꿨거나 지운 것 같습니다. {}", path.display()),
-        ErrorKind::PermissionDenied => format!("원본 파일을 읽을 권한이 없습니다. {}", path.display()),
-        _ => format!("원본 파일을 읽지 못했습니다. {}: {e}", path.display()),
-    };
-    // 파이프 같은 특별한 파일은 열기만 해도 멈출 수 있어 먼저 본다.
-    if !fs::metadata(path).map_err(explain)?.is_file() {
-        return Err(format!("파일이 아니라 읽지 못했습니다. {}", path.display()));
-    }
+/// 등록한 폴더의 MD를 나누지 않은 글 그대로 읽는다. 가리기는 부른 쪽이 한다.
+pub fn read_whole(path: &Path, root: &Path) -> Result<String, String> {
+    read::read_apart("whole", &read_file(path, Some(root))?)
+}
+
+fn read_file(path: &Path, root: Option<&Path>) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
-    File::open(path).and_then(|file| file.take(read::MAX_FILE + 1).read_to_end(&mut bytes)).map_err(explain)?;
+    let file = guard::open(path, root)?;
+    file.take(read::MAX_FILE + 1).read_to_end(&mut bytes).map_err(|e| guard::explain(path, &e))?;
     if bytes.len() as u64 > read::MAX_FILE {
         return Err(format!("파일이 커서 읽지 못했습니다. {}MB까지 읽습니다.", read::MAX_FILE / 1024 / 1024));
     }
     Ok(bytes)
 }
 
-fn name_for(name: &str) -> String {
+pub fn name_for(name: &str) -> String {
     crate::ai::tidy(&hide_secrets(name), MAX_NAME)
 }
 
@@ -410,6 +451,6 @@ pub fn now_millis() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
 }
 
-async fn apart<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+pub async fn apart<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(work).await.map_err(|e| e.to_string())?
 }

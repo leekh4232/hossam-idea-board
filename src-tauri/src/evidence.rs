@@ -47,28 +47,43 @@ pub fn choose(passages: Vec<Passage>, about: &[(&str, f64)], budget: &Budget) ->
     if kept == 0 {
         return None;
     }
-    let sizes: Vec<usize> = passages.iter().map(size).collect();
-    let mut picked: Vec<usize> = if budget.holds(&passages) { (0..kept).collect() } else { ranked(&passages, about) };
-    let mut left = budget.chars;
-    picked.retain(|&n| {
-        let fits = sizes[n] <= left;
-        if fits {
-            left -= sizes[n];
-        }
-        fits
-    });
-    picked.truncate(budget.pieces);
+    let mut picked = if budget.holds(&passages) { Vec::new() } else { ranked(&passages, about) };
+    // 관련된 것이 하나도 없으면 자료에 있던 차례대로 보낸다.
+    if picked.is_empty() {
+        picked = (0..kept).collect();
+    }
+    fill(&mut picked, &passages, budget);
     // 읽기 쉽도록 자료에 있던 차례로 되돌린다.
     picked.sort_unstable();
     let mut passages: Vec<Option<Passage>> = passages.into_iter().map(Some).collect();
     Some(Chosen { passages: picked.into_iter().filter_map(|n| passages[n].take()).collect(), kept })
 }
 
+/// 관련된 것만, 관련이 큰 차례로 양이 차도록 고른 자리. 없으면 비어 있다.
+pub fn related(passages: &[Passage], about: &[(&str, f64)], budget: &Budget) -> Vec<usize> {
+    let mut picked = ranked(passages, about);
+    fill(&mut picked, passages, budget);
+    picked
+}
+
+fn fill(picked: &mut Vec<usize>, passages: &[Passage], budget: &Budget) {
+    let mut left = budget.chars;
+    picked.retain(|&n| {
+        let size = size(&passages[n]);
+        let fits = size <= left;
+        if fits {
+            left -= size;
+        }
+        fits
+    });
+    picked.truncate(budget.pieces);
+}
+
 fn size(passage: &Passage) -> usize {
     [&passage.name, &passage.place, &passage.text].iter().map(|text| text.chars().count()).sum()
 }
 
-/// 관련된 것만 관련이 큰 차례로. 드문 낱말일수록 무겁게 센다. 하나도 없으면 자료에 있던 차례 그대로다.
+/// 관련된 것만 관련이 큰 차례로. 드문 낱말일수록 무겁게 센다.
 fn ranked(passages: &[Passage], about: &[(&str, f64)]) -> Vec<usize> {
     let texts: Vec<String> =
         passages.iter().map(|passage| format!("{}\n{}", passage.place, passage.text).to_lowercase()).collect();
@@ -83,9 +98,6 @@ fn ranked(passages: &[Passage], about: &[(&str, f64)]) -> Vec<usize> {
         }
     }
     let mut related: Vec<usize> = (0..texts.len()).filter(|&n| scores[n] > 0.0).collect();
-    if related.is_empty() {
-        return (0..texts.len()).collect();
-    }
     related.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]).then(a.cmp(&b)));
     related
 }

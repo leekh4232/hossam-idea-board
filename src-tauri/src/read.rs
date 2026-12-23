@@ -93,6 +93,7 @@ pub struct Reading {
 
 /* ---------- 따로 띄운 프로세스 ---------- */
 
+/// format이 whole이면 나누거나 가리지 않은 글 전체를 준다.
 /// input은 format이 url이면 주소, chats이면 묶음의 경로, chat이면 Wanted이고, 아니면 파일의 내용이다.
 pub fn read_apart<T: DeserializeOwned>(format: &str, input: &[u8]) -> Result<T, String> {
     let failed = |e: std::io::Error| format!("자료를 읽는 프로그램을 띄우지 못했습니다. {e}");
@@ -133,6 +134,7 @@ pub fn run_if_apart() {
         std::io::stdin().read_to_end(&mut input).map_err(|e| e.to_string())?;
         let done = match format.as_str() {
             "chats" => serde_json::to_value(chat::list(std::str::from_utf8(&input).map_err(|_| BROKEN)?)?),
+            "whole" => serde_json::to_value(decode(&input, None).map(|text| visible(&text))?),
             _ => serde_json::to_value(read(&format, &input).and_then(finish)?),
         };
         done.map_err(|e| e.to_string())

@@ -5,9 +5,10 @@
 //! 원본의 위치는 화면이 정하지 못한다. 사람이 고르거나 적은 것을 여기에서 기억해 두고 그것만 다시 읽는다.
 
 use crate::ai::Ai;
+use crate::chat::{Head, Listing, Service, Wanted};
 use crate::evidence::Passage;
 use crate::past::hide_secrets;
-use crate::read::{self, Kind, Reading};
+use crate::read::{self, Kind, Reading, Who};
 use crate::store::{self, Kept};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -21,6 +22,7 @@ use tauri_plugin_dialog::DialogExt;
 
 const SOURCES: &str = "sources";
 const EXTENSIONS: [&str; 7] = ["md", "markdown", "txt", "text", "ipynb", "pdf", "docx"];
+const CHAT_EXTENSIONS: [&str; 6] = ["zip", "json", "md", "markdown", "txt", "text"];
 const MAX_NAME: usize = 120;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -60,16 +62,26 @@ struct Excerpt {
     /// 이 글을 보내도 된다고 사람이 확인한 AI. 보관만 해서는 비어 있다.
     #[serde(default)]
     allowed: Vec<Ai>,
+    /// 가져온 대화에서 말한 쪽. 사람이 고칠 수 있다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    who: Option<Who>,
 }
 
 impl Excerpt {
-    /// 보낼 위치와 글.
-    fn shown(&self) -> (&str, &str) {
+    /// 보낼 위치와 글과 발화자.
+    fn shown(&self) -> (&str, &str, Option<Who>) {
         match &self.edit {
-            Some(edit) => (&edit.place, &edit.text),
-            None => (&self.place, &self.text),
+            Some(edit) => (&edit.place, &edit.text, self.who),
+            None => (&self.place, &self.text, self.who),
         }
     }
+}
+
+/// 가져온 대화에만 있는 것. 묶음에서 읽지 못한 값은 비어 있다.
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Chat {
+    service: Option<Service>,
+    time: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -86,29 +98,101 @@ pub struct Source {
     #[serde(default)]
     notes: Vec<String>,
     pieces: Vec<Excerpt>,
+    /// 내려받은 AI 대화이면 있다. 자료와 달리 질문과 만들기에는 보내지 않고, 정리할 때만 보낸다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chat: Option<Chat>,
+}
+
+impl Source {
+    fn passage(&self, piece: &Excerpt) -> Passage {
+        let (place, text, who) = piece.shown();
+        Passage { source: self.id.clone(), name: self.alias.clone(), place: place.into(), text: text.into(), who }
+    }
 }
 
 /// 읽었지만 아직 보관하지 않은 자료의 원본.
 #[derive(Default)]
 pub struct Fresh(Mutex<HashMap<String, Origin>>);
 
+/// 대화 목록을 보고 있는 묶음의 경로. 앱을 끌 때까지만 기억한다.
+#[derive(Default)]
+pub struct Bundle(Mutex<String>);
+
+/// 취소했으면 None이다.
+async fn pick_file(window: WebviewWindow, title: &str, kinds: &[&str]) -> Result<Option<PathBuf>, String> {
+    let dialog = window.dialog().file().set_parent(&window).set_title(title).add_filter("읽을 수 있는 파일", kinds);
+    let choice = apart(move || Ok(dialog.blocking_pick_file())).await?;
+    choice.map(|choice| choice.into_path().map_err(|e| e.to_string())).transpose()
+}
+
+fn extension_of(path: &Path) -> String {
+    path.extension().unwrap_or_default().to_string_lossy().to_lowercase()
+}
+
+fn file_name_of(path: &Path) -> String {
+    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+}
+
 /// 취소했으면 None이다.
 #[tauri::command]
 pub async fn pick_source(window: WebviewWindow, fresh: State<'_, Fresh>) -> Result<Option<Source>, String> {
-    let dialog = window.dialog().file().set_parent(&window).set_title("자료 고르기").add_filter("자료", &EXTENSIONS);
-    let choice = apart(move || Ok(dialog.blocking_pick_file())).await?;
-    let Some(choice) = choice else { return Ok(None) };
-    let path = choice.into_path().map_err(|e| e.to_string())?;
-    let extension = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    let Some(path) = pick_file(window, "자료 고르기", &EXTENSIONS).await? else { return Ok(None) };
+    let extension = extension_of(&path);
     let format = match extension.as_str() {
         "markdown" => "md",
         "text" => "txt",
         known if EXTENSIONS.contains(&known) => known,
         _ => return Err("MD, TXT, ipynb, PDF, docx 파일만 읽습니다.".into()),
     };
-    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let origin = Origin { from: From::File, format: format.into(), at: path.display().to_string() };
-    add(fresh, origin, name, None).await.map(Some)
+    add(fresh, origin, file_name_of(&path), None, None).await.map(Some)
+}
+
+/// 묶음이면 대화의 목록을, MD나 TXT이면 읽은 대화를 준다.
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PickedChat {
+    Bundle { name: String, listing: Listing },
+    Source(Source),
+}
+
+/// 취소했으면 None이다.
+#[tauri::command]
+pub async fn pick_chat(
+    window: WebviewWindow,
+    fresh: State<'_, Fresh>,
+    bundle: State<'_, Bundle>,
+) -> Result<Option<PickedChat>, String> {
+    let Some(path) = pick_file(window, "AI 대화 고르기", &CHAT_EXTENSIONS).await? else { return Ok(None) };
+    let (extension, name, at) = (extension_of(&path), file_name_of(&path), path.display().to_string());
+    if !CHAT_EXTENSIONS.contains(&extension.as_str()) {
+        return Err("ChatGPT나 Claude의 내보내기 묶음(ZIP, JSON)과 MD, TXT 파일만 읽습니다.".into());
+    }
+    if !["zip", "json"].contains(&extension.as_str()) {
+        let origin = Origin { from: From::File, format: "chat-text".into(), at };
+        return add(fresh, origin, name, None, Some(Chat::default())).await.map(|source| Some(PickedChat::Source(source)));
+    }
+    let asked = at.clone();
+    let listing = apart(move || read::read_apart("chats", asked.as_bytes())).await?;
+    *bundle.0.lock().unwrap() = at;
+    Ok(Some(PickedChat::Bundle { name, listing }))
+}
+
+/// 목록에서 고른 대화 하나만 읽는다. 묶음은 보관하지 않는다.
+#[tauri::command]
+pub async fn read_chat(fresh: State<'_, Fresh>, bundle: State<'_, Bundle>, head: Head) -> Result<Source, String> {
+    let path = bundle.0.lock().unwrap().clone();
+    let origin = Origin { from: From::File, format: "chat".into(), at: path.clone() };
+    let wanted = serde_json::to_string(&Wanted { path, file: head.file, at: head.at }).map_err(|e| e.to_string())?;
+    let chat = Chat { service: Some(head.service), time: head.time };
+    add(fresh, origin, head.title, Some(wanted), Some(chat)).await
+}
+
+#[tauri::command]
+pub async fn paste_chat(fresh: State<'_, Fresh>, name: String, text: String) -> Result<Source, String> {
+    let name = if name.trim().is_empty() { "붙여 넣은 대화".into() } else { name };
+    let origin = Origin { format: "chat-text".into(), ..Origin::default() };
+    add(fresh, origin, name, Some(text), Some(Chat::default())).await
 }
 
 #[tauri::command]
@@ -117,7 +201,7 @@ pub async fn fetch_source(fresh: State<'_, Fresh>, address: String) -> Result<So
     // 물음표 뒤에는 열쇠나 개인정보가 붙기도 해 보낼 이름에는 넣지 않는다.
     let name = format!("{}{}", address.host_str().unwrap_or_default(), address.path().trim_end_matches('/'));
     let origin = Origin { from: From::Url, format: "url".into(), at: address.into() };
-    add(fresh, origin, name, None).await
+    add(fresh, origin, name, None, None).await
 }
 
 /// `#` 제목이 있으면 절마다, 없으면 문단마다 나눈다.
@@ -126,7 +210,7 @@ pub async fn paste_source(fresh: State<'_, Fresh>, name: String, text: String) -
     let name = if name.trim().is_empty() { "붙여 넣은 글".into() } else { name };
     let has_heading = text.lines().any(|line| line.starts_with('#'));
     let origin = Origin { format: if has_heading { "md" } else { "txt" }.into(), ..Origin::default() };
-    add(fresh, origin, name, Some(text)).await
+    add(fresh, origin, name, Some(text), None).await
 }
 
 /// 보관한 자료의 원본을 다시 읽는다. 사본은 바꾸지 않는다.
@@ -183,6 +267,8 @@ pub struct Seen {
     name: String,
     place: String,
     text: String,
+    #[serde(default)]
+    who: Option<Who>,
 }
 
 /// 사람이 「질문에 활용하기」를 눌렀을 때만 부른다. 고친 뒤의 자료를 모두 돌려준다.
@@ -196,7 +282,7 @@ pub fn allow_sources(app: AppHandle, topic: String, ai: Ai, seen: Vec<Seen>) -> 
         let before = matched;
         for piece in source.pieces.iter_mut().filter(|piece| piece.picked) {
             let shown = seen.get(&(source.id.as_str(), piece.id.as_str()));
-            if shown.is_some_and(|seen| source.alias == seen.name && piece.shown() == (&seen.place, &seen.text)) {
+            if shown.is_some_and(|seen| source.alias == seen.name && piece.shown() == (&seen.place, &seen.text, seen.who)) {
                 matched += 1;
                 if !piece.allowed.contains(&ai) {
                     piece.allowed.push(ai);
@@ -216,17 +302,16 @@ pub fn allow_sources(app: AppHandle, topic: String, ai: Ai, seen: Vec<Seen>) -> 
     Ok(sources)
 }
 
-/// 이 AI로 보내도 된다고 확인한 발췌. 부를 때마다 사본을 다시 읽어, 참조 중단과 삭제가 바로 듣는다.
+/// 자료 가운데 이 AI로 보내도 된다고 확인한 발췌. 가져온 대화는 넣지 않는다. 부를 때마다 사본을 다시 읽어, 참조 중단과 삭제가 바로 듣는다.
 pub fn allowed(app: &AppHandle, topic: &str, ai: Ai) -> Result<Vec<Passage>, String> {
     let Kept { items: sources, problems } = list_sources(app.clone(), topic.to_string())?;
     if !problems.is_empty() {
         return Err(problems.join(" "));
     }
     let mut passages = Vec::new();
-    for source in sources.iter().filter(|source| source.using) {
+    for source in sources.iter().filter(|source| source.using && source.chat.is_none()) {
         for piece in source.pieces.iter().filter(|piece| piece.picked && piece.allowed.contains(&ai)) {
-            let (place, text) = piece.shown();
-            passages.push(Passage { source: source.id.clone(), name: source.alias.clone(), place: place.into(), text: text.into() });
+            passages.push(source.passage(piece));
         }
     }
     Ok(passages)
@@ -244,7 +329,14 @@ pub fn hide_in(texts: Vec<String>) -> Vec<String> {
     texts.iter().map(|text| hide_secrets(text)).collect()
 }
 
-async fn add(fresh: State<'_, Fresh>, origin: Origin, name: String, text: Option<String>) -> Result<Source, String> {
+/// text는 원본에서 읽지 않고 그대로 넘길 글이다.
+async fn add(
+    fresh: State<'_, Fresh>,
+    origin: Origin,
+    name: String,
+    text: Option<String>,
+    chat: Option<Chat>,
+) -> Result<Source, String> {
     let asked = origin.clone();
     let Reading { pieces, notes } = apart(move || read_origin(&asked, text)).await?;
     let read_at = now_millis();
@@ -255,20 +347,22 @@ async fn add(fresh: State<'_, Fresh>, origin: Origin, name: String, text: Option
         kind: piece.kind,
         place: piece.place,
         text: piece.text,
-        // 노트북의 설명 셀만 미리 골라 둔다. 사람이 확인하기 전에는 보관하지 않는다.
-        picked: piece.kind == Kind::Note,
+        // 노트북의 설명 셀과 대화의 발화만 미리 골라 둔다. 사람이 확인하기 전에는 보관하지 않는다.
+        picked: piece.kind == Kind::Note || piece.who.is_some(),
         edit: None,
         allowed: Vec::new(),
+        who: piece.who,
     });
     let pieces = pieces.collect();
-    Ok(Source { id, origin, alias: name_for(&name), using: true, read_at, notes, pieces })
+    Ok(Source { id, origin, alias: name_for(&name), using: true, read_at, notes, pieces, chat })
 }
 
 fn read_origin(origin: &Origin, text: Option<String>) -> Result<Reading, String> {
-    let input = match origin.from {
-        From::File => read_file(Path::new(&origin.at))?,
-        From::Url => origin.at.clone().into_bytes(),
-        From::Paste => text.ok_or("붙여 넣은 글은 다시 읽을 원본이 없습니다.")?.into_bytes(),
+    let input = match (text, &origin.from) {
+        (Some(text), _) => text.into_bytes(),
+        (None, From::File) => read_file(Path::new(&origin.at))?,
+        (None, From::Url) => origin.at.clone().into_bytes(),
+        (None, From::Paste) => return Err("붙여 넣은 글은 다시 읽을 원본이 없습니다.".into()),
     };
     read::read_apart(&origin.format, &input)
 }

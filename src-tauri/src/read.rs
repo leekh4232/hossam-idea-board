@@ -4,6 +4,7 @@
 //! 망가진 파일이나 압축 폭탄을 만나도 그 프로세스만 끝나고 앱은 그대로 남는다.
 
 use crate::ai::tidy;
+use crate::chat::{self, Wanted};
 use crate::past::{hide_secrets, PRIVATE_KEY};
 use encoding_rs::{Encoding, EUC_KR, UTF_8};
 use pdf_oxide::PdfDocument;
@@ -11,7 +12,7 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 use regex::{bytes, Captures, Regex};
 use scraper::{ElementRef, Html, Node, Selector};
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::io::{Cursor, ErrorKind, Read, Write};
@@ -51,7 +52,7 @@ const TOO_MUCH_MEMORY: i32 = 12;
 const BROKEN: &str = "파일이 망가졌거나 알 수 없는 형식이라 읽지 못했습니다.";
 const LOCKED: &str = "암호가 걸린 파일이라 읽지 못했습니다.";
 const LOGIN: &str = "로그인이 필요한 페이지라 읽지 못했습니다.";
-const TOO_LARGE: &str = "자료가 너무 커서 읽지 못했습니다. 필요한 부분만 나눠 넣어 주세요.";
+pub const TOO_LARGE: &str = "자료가 너무 커서 읽지 못했습니다. 필요한 부분만 나눠 넣어 주세요.";
 const PRIVATE_ADDRESS: &str = "이 컴퓨터나 내부망의 주소는 읽지 않습니다.";
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -64,9 +65,21 @@ pub enum Kind {
     Output,
 }
 
+/// 가져온 대화에서 말한 쪽.
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Who {
+    Me,
+    Ai,
+    Unknown,
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct Piece {
     pub kind: Kind,
+    /// 가져온 대화에만 있다.
+    #[serde(default)]
+    pub who: Option<Who>,
     pub place: String,
     pub text: String,
 }
@@ -80,8 +93,8 @@ pub struct Reading {
 
 /* ---------- 따로 띄운 프로세스 ---------- */
 
-/// format이 url이면 input은 주소이고, 아니면 파일의 내용이다.
-pub fn read_apart(format: &str, input: &[u8]) -> Result<Reading, String> {
+/// input은 format이 url이면 주소, chats이면 묶음의 경로, chat이면 Wanted이고, 아니면 파일의 내용이다.
+pub fn read_apart<T: DeserializeOwned>(format: &str, input: &[u8]) -> Result<T, String> {
     let failed = |e: std::io::Error| format!("자료를 읽는 프로그램을 띄우지 못했습니다. {e}");
     let mut child = Command::new(env::current_exe().map_err(failed)?)
         .args([FLAG, format])
@@ -94,7 +107,7 @@ pub fn read_apart(format: &str, input: &[u8]) -> Result<Reading, String> {
     let _ = child.stdin.take().unwrap().write_all(input);
     let output = child.wait_with_output().map_err(failed)?;
     match output.status.code() {
-        Some(0) => serde_json::from_slice(&output.stdout).map_err(|_| BROKEN.to_string())?,
+        Some(0) => serde_json::from_slice::<Result<T, String>>(&output.stdout).map_err(|_| BROKEN)?,
         Some(TIMED_OUT) => Err(format!("{}초 안에 읽지 못했습니다.", MAX_TIME.as_secs())),
         Some(TOO_MUCH_MEMORY) => Err(TOO_LARGE.into()),
         _ => Err(BROKEN.into()),
@@ -118,7 +131,11 @@ pub fn run_if_apart() {
     let work = thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(move || {
         let mut input = Vec::new();
         std::io::stdin().read_to_end(&mut input).map_err(|e| e.to_string())?;
-        read(&format, &input).and_then(finish)
+        let done = match format.as_str() {
+            "chats" => serde_json::to_value(chat::list(std::str::from_utf8(&input).map_err(|_| BROKEN)?)?),
+            _ => serde_json::to_value(read(&format, &input).and_then(finish)?),
+        };
+        done.map_err(|e| e.to_string())
     });
     let result = work.map_err(|e| e.to_string()).and_then(|work| {
         work.join().unwrap_or_else(|_| Err(BROKEN.into()))
@@ -175,6 +192,8 @@ fn read(format: &str, input: &[u8]) -> Result<Reading, String> {
         "ipynb" => plain(notebook(&decode(input, None)?)?),
         "docx" => plain(sections("문단", docx(input)?)),
         "pdf" => pdf(input),
+        "chat" => chat::one(&serde_json::from_slice::<Wanted>(input).map_err(|_| BROKEN)?),
+        "chat-text" => Ok(chat::from_text(&decode(input, None)?)),
         "url" => web(std::str::from_utf8(input).map_err(|_| BROKEN)?),
         _ => Err("지원하지 않는 형식입니다.".into()),
     }
@@ -206,7 +225,7 @@ fn finish(mut reading: Reading) -> Result<Reading, String> {
 }
 
 /// 보이지 않으면서 뜻이나 순서를 바꾸는 글자를 뺀다. 화면에 보인 글과 보내는 글이 같아야 한다.
-fn visible(text: &str) -> String {
+pub fn visible(text: &str) -> String {
     let hidden = |c: char| {
         (c.is_control() && c != '\n' && c != '\t')
             || matches!(c, '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}')
@@ -237,9 +256,9 @@ fn decode(bytes: &[u8], label: Option<&[u8]>) -> Result<String, String> {
 
 /* ---------- 조각으로 나누기 ---------- */
 
-struct Line {
+pub struct Line {
     number: usize,
-    text: String,
+    pub text: String,
     /// 제목이면 그 수준.
     heading: Option<usize>,
 }
@@ -249,12 +268,12 @@ fn numbered(texts: impl IntoIterator<Item = (String, Option<usize>)>) -> Vec<Lin
     lines.map(|(n, (text, heading))| Line { number: n + 1, text, heading }).collect()
 }
 
-fn lines_of(text: &str) -> Vec<Line> {
+pub fn lines_of(text: &str) -> Vec<Line> {
     numbered(visible(text).lines().map(|line| (line.to_string(), None)))
 }
 
 /// 개인 키는 여러 줄에 걸쳐 있어, 조각으로 나누기 전에 줄 수를 지키며 가린다.
-fn hide_keys(lines: &mut [Line]) {
+pub fn hide_keys(lines: &mut [Line]) {
     static KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(PRIVATE_KEY).unwrap());
     let all = lines.iter().map(|line| line.text.replace('\n', " ")).collect::<Vec<_>>().join("\n");
     if !KEY.is_match(&all) {
@@ -295,13 +314,13 @@ fn paragraphs(text: &str) -> Vec<Piece> {
 }
 
 /// 쪽이나 셀 하나. 길어서 나뉠 때만 위치에 줄 번호를 붙인다.
-fn block(kind: Kind, place: &str, text: &str, pieces: &mut Vec<Piece>) {
+pub fn block(kind: Kind, place: &str, text: &str, pieces: &mut Vec<Piece>) {
     let mut lines = lines_of(text);
     hide_keys(&mut lines);
     cut(kind, place, "줄", false, &lines, pieces);
 }
 
-fn cut(kind: Kind, head: &str, unit: &str, exact: bool, lines: &[Line], pieces: &mut Vec<Piece>) {
+pub fn cut(kind: Kind, head: &str, unit: &str, exact: bool, lines: &[Line], pieces: &mut Vec<Piece>) {
     let mut parts: Vec<(usize, usize, String)> = Vec::new();
     let mut room = 0;
     for line in lines {
@@ -330,7 +349,7 @@ fn cut(kind: Kind, head: &str, unit: &str, exact: bool, lines: &[Line], pieces: 
             (_, true) => format!("{head}, {spot}"),
             (_, false) => head.to_string(),
         };
-        pieces.push(Piece { kind, place, text: text.trim_matches('\n').trim_end().to_string() });
+        pieces.push(Piece { kind, who: None, place, text: text.trim_matches('\n').trim_end().to_string() });
     }
 }
 

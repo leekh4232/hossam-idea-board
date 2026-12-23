@@ -2,6 +2,7 @@
 //! 대화와 만들기가 함께 쓴다. 이 컴퓨터 안에서만 고르며 AI를 부르지 않는다.
 
 use crate::past::topic_terms;
+use crate::read::Who;
 use crate::store::{Material, SentPiece};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -15,6 +16,9 @@ pub struct Passage {
     pub name: String,
     pub place: String,
     pub text: String,
+    /// 가져온 대화에서 온 글이면 말한 쪽.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub who: Option<Who>,
 }
 
 /// 한 번에 보내는 양.
@@ -89,7 +93,15 @@ fn ranked(passages: &[Passage], about: &[(&str, f64)]) -> Vec<usize> {
 /// AI에 보내는 글의 목록. 번호는 1부터다.
 pub fn numbered(passages: &[Passage]) -> Value {
     let list = passages.iter().enumerate().map(|(n, passage)| {
-        json!({ "id": n + 1, "name": passage.name, "place": passage.place, "text": passage.text })
+        let mut one = json!({ "id": n + 1, "name": passage.name, "place": passage.place, "text": passage.text });
+        if let Some(who) = passage.who {
+            one["speaker"] = json!(match who {
+                Who::Me => "나",
+                Who::Ai => "AI",
+                Who::Unknown => "불명",
+            });
+        }
+        one
     });
     list.collect()
 }

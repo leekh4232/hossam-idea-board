@@ -329,6 +329,13 @@ button:disabled{cursor:default;opacity:.5}
 .sheet-f .row{margin-top:8px}
 .piece header .text{margin-left:auto}
 
+/* ---------- 가져온 대화 ---------- */
+.said{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.said select{flex:none;height:28px;padding:0 6px;border:1px solid var(--talk-line);border-radius:6px;background:var(--talk);color:var(--talk-ink);font:inherit;font-size:13px}
+.sheet button.pick{width:100%;border:0;background:transparent;text-align:left}
+.sheet button.pick:hover{background:var(--talk-2)}
+[data-skin=mono] .said select{border-radius:0}
+
 /* ---------- 만들기 ---------- */
 .sheet .part{margin-top:24px}
 .picks{display:grid;gap:4px;margin:8px -8px 0}

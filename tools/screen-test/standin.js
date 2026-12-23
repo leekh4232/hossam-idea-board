@@ -43,19 +43,21 @@ const PendingItem = struct({ id: text, text, ai: or(yes, false) });
 const Group = struct({ id: text, name: text, named_by: one('ai', 'human'), color: int(0, 255), note: struct({ x: real, y: real }), map: struct({ side: int(-128, 127) }), items: list(Item) });
 const Topic = struct({ title: text, skin: text, groups: list(Group), pending: list(PendingItem), calls: or(int(0, 2 ** 32 - 1), 0), draft: or(text, ''), talk: option(Talk) });
 const Settings = struct({ when: one('auto', 'button', 'each'), ai: AI, skin: or(text, ''), view: or(one('note', 'map'), 'note') });
+const WHO = omitted(one('me', 'ai', 'unknown'));
 const Edit = struct({ place: text, text });
-const Excerpt = struct({ id: text, kind: one('text', 'note', 'code', 'output'), place: text, text, picked: yes, edit: option(Edit), allowed: or(list(AI), []) });
+const Excerpt = struct({ id: text, kind: one('text', 'note', 'code', 'output'), place: text, text, picked: yes, edit: option(Edit), allowed: or(list(AI), []), who: WHO });
+const Chat = struct({ service: option(one('ChatGPT', 'Claude')), time: option(u64) });
 const Origin = struct({ from: one('file', 'url', 'paste'), format: text, at: text });
-const Source = struct({ id: text, origin: or(Origin, { from: 'paste', format: '', at: '' }), alias: text, using: yes, read_at: u64, notes: or(list(text), []), pieces: list(Excerpt) });
-const Seen = struct({ source: text, piece: text, name: text, place: text, text });
-const Passage = struct({ source: text, name: text, place: text, text });
+const Source = struct({ id: text, origin: or(Origin, { from: 'paste', format: '', at: '' }), alias: text, using: yes, read_at: u64, notes: or(list(text), []), pieces: list(Excerpt), chat: omitted(Chat) });
+const Seen = struct({ source: text, piece: text, name: text, place: text, text, who: WHO });
+const Passage = struct({ source: text, name: text, place: text, text, who: WHO });
 const KIND = one('prompt', 'doc', 'slides');
 const Draft = struct({ id: text, kind: KIND, title: text, made_at: u64, ai: AI, text, sent: list(Passage), groups: list(text), board: text });
 const any = v => v;
 // 견줄 Rust 구조체. --check에서 칸 이름이 같은지 본다.
 const SHAPES = {
   'store.rs': { SentPiece, Material, Choice, Ask, PastWork, TurnNote, Turn, Talk, Item, PendingItem, Group, Topic, Settings },
-  'source.rs': { Edit, Excerpt, Origin, Source, Seen }, 'evidence.rs': { Passage }, 'make.rs': { Draft },
+  'source.rs': { Edit, Excerpt, Chat, Origin, Source, Seen }, 'evidence.rs': { Passage }, 'make.rs': { Draft },
 };
 
 /* ---------- 규칙 ---------- */
@@ -81,7 +83,7 @@ class Standin {
   kept(folder, topic) { return [...this.disk.keys()].filter(f => f.startsWith(`${folder}/${topic}/`)).sort().map(f => this.get(f)); }
   file(folder, ...ids) { for (const id of ids) if (!/^[A-Za-z0-9-]+$/.test(id)) throw new Error(`번호가 올바르지 않습니다. ${id}`); return `${folder}/${ids.join('/')}`; }
   allowed(topic, ai) {
-    return this.kept('sources', topic).filter(s => s.using).flatMap(s => s.pieces.filter(p => p.picked && p.allowed.includes(ai)).map(p => ({ source: s.id, name: s.alias, place: shown(p).place, text: shown(p).text })));
+    return this.kept('sources', topic).filter(s => s.using && !s.chat).flatMap(s => s.pieces.filter(p => p.picked && p.allowed.includes(ai)).map(p => ({ source: s.id, name: s.alias, place: shown(p).place, text: shown(p).text })));
   }
   add(origin, name, pieces) {
     const read_at = this.lastId = Math.max(Date.now(), this.lastId + 1), id = `s${read_at}`;
@@ -207,5 +209,5 @@ const COMMANDS = {
   },
 };
 // 이 흐름에서 쓰지 않아 대역에 없는 명령
-const LEFT_OUT = ['ask_ai', 'fetch_source', 'reread_source', 'delete_source'];
+const LEFT_OUT = ['ask_ai', 'fetch_source', 'reread_source', 'delete_source', 'pick_chat', 'read_chat', 'paste_chat'];
 module.exports = { Standin, SHAPES, COMMANDS, LEFT_OUT, WITHHELD, ROOT, read };

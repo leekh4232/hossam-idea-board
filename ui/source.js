@@ -8,17 +8,18 @@ const EDIT_MAX = 4000;  // 발췌 하나가 한 번에 보낼 양(ai.rs의 TALK_
 const PIECE_KIND = { text: '', note: '설명', code: '코드', output: '출력' };
 const FORMATS = 'MD, TXT, ipynb, PDF, docx';
 let sources = [];
-// 지금 보는 면. name: list, paste, detail(발췌 고르기), diff(갱신한 것과 견주기), send(보낼 내용 확인). make.js의 make(만들기), draft(편집본)
+// 지금 보는 면. name: list, paste, detail(발췌 고르기), diff(갱신한 것과 견주기), send(보낼 내용 확인). make.js의 make(만들기), draft(편집본). chat.js의 chats(가져온 대화), bundle(묶음의 목록)
 let panel = { name: 'list' };
 // 자료를 읽거나 저장하는 동안의 안내. 그만두면 번호가 바뀌어 늦게 온 결과를 버린다.
 let working = '', workRun = 0, workStop = null;
-let sourceError = null;  // { text, paste } paste가 true면 직접 붙여 넣는 길을 함께 보인다
+let sourceError = null;  // { text, paste } paste가 있으면 직접 붙여 넣는 길을 함께 보인다
 
 const shownPiece = p => p.edit || p;
 const placeAndText = p => { const { place, text } = shownPiece(p); return { place, text }; };
 const pickedOf = s => s.pieces.filter(p => p.picked);
 const isAllowed = p => p.allowed.includes(conf.ai);
-const inUse = () => sources.filter(s => s.using && pickedOf(s).length);
+// 가져온 대화는 질문과 만들기에 쓰지 않는다.
+const inUse = () => sources.filter(s => !s.chat && s.using && pickedOf(s).length);
 const sendable = () => inUse().filter(s => pickedOf(s).some(isAllowed));
 const unconfirmed = () => inUse().flatMap(pickedOf).filter(p => !isAllowed(p)).length;
 const openEditor = () => sheet.querySelector('.piece textarea');
@@ -77,17 +78,20 @@ async function work(text, paste, run, stop = null) {
   if (mine !== workRun) return undefined;
   working = ''; workStop = null; sourceError = error; renderSheet();
   // 긴 발췌를 내려 보던 중이면 위의 까닭이 보이지 않는다.
-  if (error && (sheet.hidden || panel.name !== 'list')) say(error.text, 8000);
+  if (error && (sheet.hidden || !['list', 'chats'].includes(panel.name))) say(error.text, 8000);
   return error ? undefined : result;
 }
 
 /* ---------- 넣기, 보관, 갱신, 삭제 ---------- */
 async function addSource(text, command, args) {
-  const source = await work(text, command !== 'paste_source', () => invoke(command, args));
-  if (source) go({ name: 'detail', source, fresh: true, dirty: true, find: '', only: false, limit: PIECES_SHOWN });
+  const source = await work(text, command !== 'paste_source' && command !== 'paste_chat', () => invoke(command, args));
+  if (source) go(detailOf(source, { fresh: true, dirty: true }));
   return source;
 }
-const openDetail = source => go({ name: 'detail', source: structuredClone(source), dirty: false, find: '', only: false, limit: PIECES_SHOWN });
+const detailOf = (source, more) => ({ name: 'detail', heading: source.chat && '발화 고르기', source, dirty: false, find: '', only: false, limit: PIECES_SHOWN, ...more });
+const openDetail = source => go(detailOf(structuredClone(source)));
+const unitOf = source => source.chat ? '발화' : '발췌';
+const toListOf = source => source.chat ? toChats() : toList();
 // 아무것도 적지 않은 새 주제는 파일이 없어, 다시 켜면 자료나 편집본을 찾아갈 수 없다.
 function topicKept() { lastSaved = ''; return saved(); }
 async function keep(source) {
@@ -111,18 +115,20 @@ function holdEditor() {
 async function confirmPieces() {
   if (holdEditor()) return;
   const kept = await keep(panel.source);
-  if (kept) { toList(); say(`발췌 ${pickedOf(kept).length}개를 보관했습니다` + (unconfirmed() ? '. 질문에 쓰려면 「보낼 내용 확인」을 눌러 주세요' : ''), 6000); }
+  if (kept && kept.chat) { toChats(); say(`발화 ${pickedOf(kept).length}개를 보관했습니다. 아직 보내지 않았습니다`); }
+  else if (kept) { toList(); say(`발췌 ${pickedOf(kept).length}개를 보관했습니다` + (unconfirmed() ? '. 질문에 쓰려면 「보낼 내용 확인」을 눌러 주세요' : ''), 6000); }
 }
 async function toggleUsing(source) {
   const kept = await keep({ ...source, using: !source.using });
-  if (kept) say(kept.using ? '이 자료를 다시 참조합니다. 질문에 쓰려면 「보낼 내용 확인」을 다시 눌러 주세요' : '다음 질문부터 이 자료의 발췌를 보내지 않습니다. 이 자료를 근거로 한 앞의 질문도 문장을 빼고 보냅니다. 직접 적은 답과 보드는 그대로입니다', 8000);
+  if (kept && kept.chat) say(kept.using ? '이 대화를 다시 쓸 수 있습니다. 보내기 전에 다시 확인받습니다' : '이제 이 대화를 보내지 않습니다. 사본은 남습니다');
+  else if (kept) say(kept.using ? '이 자료를 다시 참조합니다. 질문에 쓰려면 「보낼 내용 확인」을 다시 눌러 주세요' : '다음 질문부터 이 자료의 발췌를 보내지 않습니다. 이 자료를 근거로 한 앞의 질문도 문장을 빼고 보냅니다. 직접 적은 답과 보드는 그대로입니다', 8000);
 }
 async function removeSource(source) {
   const topic = cur;
   const done = await work('사본을 지우는 중', false, async () => { await invoke('delete_source', { topic, id: source.id }); return true; });
   if (!done) return;
   sources = sources.filter(s => s.id !== source.id); renderSheet();
-  say('사본을 지웠습니다. 원본과 보드, 화면의 대화는 그대로이고, 이 자료를 근거로 한 앞의 질문은 문장을 빼고 보냅니다', 8000);
+  say(source.chat ? '가져온 대화를 지웠습니다. 원본은 그대로입니다' : '사본을 지웠습니다. 원본과 보드, 화면의 대화는 그대로이고, 이 자료를 근거로 한 앞의 질문은 문장을 빼고 보냅니다', 8000);
 }
 // 화면에 보인 발췌만 보내도 된다고 적는다. 질문이 나와 있으면 미루고 자료를 근거로 새로 묻는다.
 async function useSources(ai, seen) {
@@ -199,20 +205,20 @@ function renderSheet() {
   const [title, draw] = PANELS[panel.name];
   const head = make('header', 'sheet-h');
   const close = button('icon', '', () => openSheet(false)); close.innerHTML = X; close.title = '닫기'; close.setAttribute('aria-label', '닫기');
-  head.append(make('h2', '', title), close);
+  head.append(make('h2', '', panel.heading || title), close);
   const body = draw();
   const state = [];
   if (working) {
     const row = make('div', 'row'), cancel = button('btn', '그만두기', () => { stopWork(); renderSheet(); });
-    row.append(make('p', '', working)); if (panel.name === 'list' || workStop) row.append(cancel);
+    row.append(make('p', '', working)); if (['list', 'chats', 'bundle'].includes(panel.name) || workStop) row.append(cancel);
     state.push(row);
   }
   if (sourceError) {
     state.push(make('p', 'bad', sourceError.text));
-    if (sourceError.paste) { const row = make('div', 'row'); row.append(button('btn', '글을 직접 붙여 넣기', () => go({ name: 'paste' }))); state.push(row); }
+    if (sourceError.paste) { const row = make('div', 'row'); row.append(button('btn', '글을 직접 붙여 넣기', () => go({ name: 'paste', chat: sourceError.paste === PASTE_CHAT }))); state.push(row); }
   }
   sheet.replaceChildren(head, ...state, ...body);
-  if (working) sheet.querySelectorAll('button:not(.icon), input, textarea').forEach(el => { if (!state.some(s => s.contains(el))) el.disabled = true; });
+  if (working) sheet.querySelectorAll('button:not(.icon), input, textarea, select').forEach(el => { if (!state.some(s => s.contains(el))) el.disabled = true; });
 }
 // 답 칸 위에 지금 AI로 보내는 자료를 보인다. 확인이 남은 발췌는 보내지 않으므로 따로 알린다.
 function renderUsingSources() {
@@ -224,7 +230,7 @@ function renderUsingSources() {
 }
 // 받을 회사가 바뀌면 확인도 다시 받아야 한다. 고치던 발췌는 다시 그리지 않는다.
 function renderAiInSources() {
-  if (['list', 'send', 'make'].includes(panel.name)) renderSheet(); else renderUsingSources();
+  if (!['detail', 'diff', 'paste', 'bundle', 'draft'].includes(panel.name)) renderSheet(); else renderUsingSources();
 }
 // back이 make면 확인만 하고 만들기로 돌아간다.
 const toSend = back => go({ name: 'send', back });
@@ -255,54 +261,58 @@ function listPanel() {
   address.setAttribute('aria-label', '웹페이지 주소'); address.oninput = () => { panel.address = address.value; };
   form.append(address, make('button', 'btn', '가져오기'));
   form.onsubmit = e => { e.preventDefault(); if (address.value.trim()) addSource('페이지를 가져와 읽는 중', 'fetch_source', { address: address.value }); };
-  const list = make('div', 'sources'); list.append(...sources.map(sourceEl));
-  const left = unconfirmed(), send = make('div', 'row');
+  const list = make('div', 'sources'), papers = sources.filter(s => !s.chat); list.append(...papers.map(sourceEl));
+  const left = unconfirmed(), send = make('div', 'row'), chats = make('div', 'row'), count = chatsKept().length;
+  chats.append(button('btn', 'AI 대화 가져오기', toChats), make('p', '', count ? `가져온 대화 ${count}개` : 'ChatGPT나 Claude에서 내려받은 대화를 정리합니다.'));
   if (inUse().length) send.append(button('btn' + (left ? ' main' : ''), '보낼 내용 확인', () => toSend()), make('p', '', left ? `${conf.ai}로 보내도 되는지 확인하지 않은 발췌가 ${left}개 있습니다.` : `고른 발췌를 모두 확인해 ${conf.ai}의 질문에 활용하고 있습니다.`));
   return [
     make('p', '', `이 주제에서 참고할 ${FORMATS} 파일이나 로그인 없이 볼 수 있는 웹페이지를 넣습니다. 앱이 이 컴퓨터에서 글만 뽑아 사본으로 보관하고, 원본은 읽기만 합니다. 보관만 해서는 AI로 보내지 않고, 「보낼 내용 확인」에서 「질문에 활용하기」를 누른 발췌만 보냅니다.`),
-    row, form, send, sources.length ? list : make('p', '', '아직 넣은 자료가 없습니다.'),
+    row, form, chats, send, papers.length ? list : make('p', '', '아직 넣은 자료가 없습니다.'),
   ];
 }
 function sourceEl(source) {
   const el = make('article', 'source'), row = make('div', 'row'), { from, at } = source.origin, picked = pickedOf(source).length;
-  const parts = [`고른 발췌 ${picked}개 / 전체 ${source.pieces.length}개`, `${conf.ai}로 보내도 된다고 확인한 발췌 ${pickedOf(source).filter(isAllowed).length}개`, `${dayTime(source.read_at)}에 읽음`];
+  const unit = unitOf(source), parts = [`고른 ${unit} ${picked}개 / 전체 ${source.pieces.length}개`, `${conf.ai}로 보내도 된다고 확인한 ${unit} ${pickedOf(source).filter(isAllowed).length}개`, `${dayTime(source.read_at)}에 읽음`];
+  if (source.chat) parts.unshift(chatInfo(source.chat));
   if (!source.using) parts.unshift('참조 중단됨');
   el.append(make('h3', '', source.alias), make('small', '', parts.join(', ')), make('small', '', from === 'paste' ? '붙여 넣은 글' : at));
-  row.append(button('btn', '발췌 고르기', () => openDetail(source)));
-  if (from !== 'paste') row.append(button('btn', '직접 갱신', () => refresh(source)));
+  row.append(button('btn', `${unit} 고르기`, () => openDetail(source)));
+  if (from !== 'paste' && !source.chat) row.append(button('btn', '직접 갱신', () => refresh(source)));
   row.append(button('btn', source.using ? '참조 중단' : '다시 참조', () => toggleUsing(source)));
   if (panel.removing === source.id) {
-    row.append(make('span', 'bad', '사본은 되살릴 수 없습니다. 이미 나온 질문에 근거로 붙은 발췌는 이 컴퓨터의 대화에 남지만 더 보내지 않습니다.'), button('btn', '지우기', () => { panel.removing = null; removeSource(source); }), button('btn', '취소', () => { panel.removing = null; renderSheet(); }));
+    row.append(make('span', 'bad', source.chat ? '사본은 되살릴 수 없습니다.' : '사본은 되살릴 수 없습니다. 이미 나온 질문에 근거로 붙은 발췌는 이 컴퓨터의 대화에 남지만 더 보내지 않습니다.'), button('btn', '지우기', () => { panel.removing = null; removeSource(source); }), button('btn', '취소', () => { panel.removing = null; renderSheet(); }));
   } else row.append(button('btn', '사본 삭제', () => { panel.removing = source.id; renderSheet(); }));
   el.append(row);
   return el;
 }
 function pastePanel() {
   const name = make('input', 'find'), text = make('textarea', 'find'), row = make('div', 'row');
-  Object.assign(name, { placeholder: '자료의 이름', autocomplete: 'off', value: panel.title || '' }); name.setAttribute('aria-label', '자료의 이름');
+  const { chat } = panel, called = chat ? '대화의 제목' : '자료의 이름';
+  Object.assign(name, { placeholder: called, autocomplete: 'off', value: panel.title || '' }); name.setAttribute('aria-label', called);
   Object.assign(text, { placeholder: '여기에 글을 붙여 넣으세요', spellcheck: false, value: panel.text || '' }); text.setAttribute('aria-label', '붙여 넣을 글');
   name.oninput = () => { panel.title = name.value; };
-  const next = button('btn main', '발췌 고르기로', () => addSource('글을 나누는 중', 'paste_source', { name: name.value, text: text.value }));
+  const next = button('btn main', chat ? '발화 고르기로' : '발췌 고르기로', () => addSource('글을 나누는 중', chat ? 'paste_chat' : 'paste_source', { name: name.value, text: text.value }));
   const fill = () => { panel.text = text.value; next.disabled = !text.value.trim(); };
   text.oninput = fill; fill();
-  row.append(next, button('btn', '목록으로', toList));
-  return [make('p', '', '읽지 못하는 자료는 사용해도 되는 글만 복사해 붙여 넣으세요. # 으로 시작하는 제목이 있으면 제목마다, 없으면 문단마다 나눕니다.'), name, text, row];
+  row.append(next, button('btn', '목록으로', chat ? toChats : toList));
+  return [make('p', '', chat ? '필요한 대화만 복사해 붙여 넣으세요. 「나:」, 「AI:」, 「ChatGPT:」처럼 줄 앞에 적힌 표시로 발화자를 나누고, 없으면 문단마다 나눕니다.' : '읽지 못하는 자료는 사용해도 되는 글만 복사해 붙여 넣으세요. # 으로 시작하는 제목이 있으면 제목마다, 없으면 문단마다 나눕니다.'), name, text, row];
 }
 
 const MASK_NOTE = '비밀번호, 토큰, 이메일, 전화번호처럼 모양으로 찾을 수 있는 값은 (가림)으로 바꿨지만 빠진 것이 있을 수 있습니다. 이름, 점수, 회사 안의 수치처럼 모양으로 찾을 수 없는 값은 가려지지 않습니다. 고른 글과 위치, 보낼 이름을 직접 읽고 고쳐 주세요.';
 function detailPanel() {
   const { source, fresh } = panel, { from, at } = source.origin;
-  const alias = make('input', 'find'), label = make('label', 'field', '보낼 이름'), tools = make('div', 'row'), find = make('input', 'find'), only = make('label', 'only'), onlyBox = make('input');
+  const alias = make('input', 'find'), label = make('label', 'field', source.chat ? '보낼 대화 제목' : '보낼 이름'), tools = make('div', 'row'), find = make('input', 'find'), only = make('label', 'only'), onlyBox = make('input');
   const list = make('div', 'pieces'), foot = make('footer', 'sheet-f');
   Object.assign(alias, { value: source.alias, autocomplete: 'off', spellcheck: false, maxLength: 120 });
   alias.oninput = () => { source.alias = alias.value.trim() || '이름 없는 자료'; touch(); };
   // 이름도 보관하기 전에 가려 보인다.
   alias.onchange = async () => { const [name] = await invoke('hide_in', { texts: [source.alias] }); source.alias = alias.value = name; };
   label.append(alias);
-  Object.assign(find, { placeholder: '발췌에서 찾기', autocomplete: 'off', spellcheck: false, value: panel.find }); find.setAttribute('aria-label', '발췌에서 찾기');
+  Object.assign(find, { placeholder: `${unitOf(source)}에서 찾기`, autocomplete: 'off', spellcheck: false, value: panel.find }); find.setAttribute('aria-label', find.placeholder);
   find.oninput = () => { if (holdEditor()) { find.value = panel.find; return; } panel.find = find.value; panel.limit = PIECES_SHOWN; fillPieces(list); };
   onlyBox.type = 'checkbox'; onlyBox.checked = panel.only; onlyBox.onchange = () => { if (holdEditor()) { onlyBox.checked = panel.only; return; } panel.only = onlyBox.checked; fillPieces(list); };
   only.append(onlyBox, '고른 것만'); tools.append(find, only);
+  if (source.chat) for (const [text, on] of [['모두 고르기', true], ['모두 빼기', false]]) tools.append(button('btn', text, () => { if (holdEditor()) return; for (const p of foundPieces()) p.picked = on; touch(); fillPieces(list); }));
   fillPieces(list); fillFoot(foot);
   const notes = source.notes.map(n => make('p', 'warn', n));
   return [make('p', '', from === 'paste' ? '붙여 넣은 글' : at), ...(fresh ? [make('p', '', '아직 보관하지 않았습니다. 쓸 조각을 고르고 확인해 주세요.')] : []), ...notes, label, make('p', 'warn', MASK_NOTE), tools, list, foot];
@@ -311,17 +321,20 @@ function touch() { panel.dirty = true; panel.leaving = false; fillFoot(sheet.que
 function fillFoot(foot) {
   const { source, dirty, leaving } = panel, picked = pickedOf(source), row = make('div', 'row');
   const chars = picked.reduce((sum, p) => sum + shownPiece(p).text.length, 0);
-  if (leaving) row.append(make('span', 'bad', '확인하지 않은 변경이 사라집니다.'), button('btn', '버리고 목록으로', toList), button('btn main', '계속 고르기', () => { panel.leaving = false; fillFoot(foot); }));
+  if (leaving) row.append(make('span', 'bad', '확인하지 않은 변경이 사라집니다.'), button('btn', '버리고 목록으로', () => toListOf(source)), button('btn main', '계속 고르기', () => { panel.leaving = false; fillFoot(foot); }));
   else {
-    const back = button('btn', '목록으로', () => { if (holdEditor()) return; if (!dirty) return toList(); panel.leaving = true; fillFoot(foot); });
+    const back = button('btn', '목록으로', () => { if (holdEditor()) return; if (!dirty) return toListOf(source); panel.leaving = true; fillFoot(foot); });
     const done = button('btn main', '확인하고 보관', confirmPieces); done.disabled = !dirty;
     row.append(done, back);
   }
-  foot.replaceChildren(make('p', '', picked.length ? `고른 발췌 ${picked.length}개, ${chars.toLocaleString()}자` : '고른 발췌가 없습니다. 보관해도 이 자료는 쓰이지 않습니다.'), row);
+  foot.replaceChildren(make('p', '', picked.length ? `고른 ${unitOf(source)} ${picked.length}개, ${chars.toLocaleString()}자` : `고른 ${unitOf(source)}가 없습니다. 보관해도 쓰이지 않습니다.`), row);
+}
+function foundPieces() {
+  const { source, find, only } = panel, words = find.trim().toLowerCase();
+  return source.pieces.filter(p => (!only || p.picked) && `${shownPiece(p).place}\n${shownPiece(p).text}`.toLowerCase().includes(words));
 }
 function fillPieces(list) {
-  const { source, find, only, limit } = panel, words = find.trim().toLowerCase();
-  const found = source.pieces.filter(p => (!only || p.picked) && `${shownPiece(p).place}\n${shownPiece(p).text}`.toLowerCase().includes(words));
+  const { limit } = panel, found = foundPieces();
   list.replaceChildren(...found.slice(0, limit).map(pieceEl));
   if (!found.length) list.append(make('p', '', '보일 조각이 없습니다.'));
   if (found.length > limit) list.append(button('btn', `${found.length - limit}개 더 있습니다. 더 보기`, () => { if (holdEditor()) return; panel.limit += PIECES_SHOWN; fillPieces(list); }));
@@ -336,7 +349,8 @@ function pieceEl(piece) {
   const redraw = () => { touch(); el.replaceWith(pieceEl(piece)); };
   acts.append(button('text', '고치기', () => editPiece(el, piece)));
   if (piece.edit) acts.append(button('text', '뽑은 글로 되돌리기', () => { piece.edit = null; redraw(); }));
-  el.append(label, make('p', 'body', text), acts);
+  if (piece.who) { const head = make('div', 'said'); head.append(label, speakerSelect(piece)); el.append(head); } else el.append(label);
+  el.append(make('p', 'body', text), acts);
   return el;
 }
 function editPiece(el, piece) {
@@ -351,6 +365,7 @@ function editPiece(el, piece) {
     touch(); el.replaceWith(pieceEl(piece));
   };
   row.append(button('btn main', '고친 글 저장', save), button('btn', '취소', () => el.replaceWith(pieceEl(piece))));
+  place.hidden = !!piece.who;  // 발화의 원문 위치는 고치지 않는다
   el.replaceChildren(place, text, row);
   text.style.height = Math.min(420, text.scrollHeight + 4) + 'px'; text.focus();
 }

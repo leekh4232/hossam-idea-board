@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ai;
+mod chat;
 mod evidence;
 mod export;
 mod make;
@@ -30,6 +31,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(export::Picked::default())
         .manage(source::Fresh::default())
+        .manage(source::Bundle::default())
         .invoke_handler(tauri::generate_handler![
             store::move_old_board,
             store::list_topics,
@@ -50,6 +52,9 @@ fn main() {
             make::save_draft,
             make::delete_draft,
             source::pick_source,
+            source::pick_chat,
+            source::read_chat,
+            source::paste_chat,
             source::fetch_source,
             source::paste_source,
             source::reread_source,

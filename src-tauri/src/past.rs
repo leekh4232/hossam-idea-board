@@ -543,13 +543,90 @@ fn human(text: String) -> Result<Option<String>, Automatic> {
     if ai::is_own_prompt(&text) {
         return Err(Automatic);
     }
-    let mut text = REMINDER.replace_all(&text, "").trim().to_string();
+    let mut text = without_notices(&REMINDER.replace_all(&text, "")).trim().to_string();
     // Orca가 워커에게 맡길 때 앞에 붙이는 안내.
     if text.starts_with("You are working inside Orca") {
         text = text.split_once("=== TASK ===").map(|(_, task)| task.trim().to_string()).unwrap_or_default();
     }
     let injected = TAG.is_match(&text) || text.starts_with("# AGENTS.md");
     Ok((!injected && !text.is_empty()).then_some(text))
+}
+
+const MAIL: &str = "──── From: ";
+const MAIL_NOTE: &str = "[Agent mail. ";
+
+/// Orca가 사용자 차례에 끼워 넣은 안내와 봇·워커의 메일을 빼고 사람이 쓴 줄만 남긴다.
+/// 끝을 알 수 없는 안내를 만나면 그 뒤는 모두 뺀다. 사람의 글을 놓치는 편이 남의 글을 「나」로 보이는 것보다 낫다.
+fn without_notices(text: &str) -> String {
+    /// 이 줄부터는 사람이 쓴 글이 없다.
+    const NOT_HUMAN: &[&str] = &[
+        "This session is being continued from a previous conversation",
+        "The user sent a new message while you were working",
+        "[Orca sent this automation run",
+        "[Orca: it is ",
+        "[Orca: you are in your first run",
+    ];
+    /// 뒤에 문서나 목록이 끝 표시 없이 붙는 안내.
+    const WITH_BODY: &[&str] = &["[Your ", "[Orca rules update", "[Since your last message"];
+    let starts = |line: &str, heads: &[&str]| heads.iter().any(|head| line.starts_with(head));
+
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let mut kept = Vec::new();
+    let mut n = 0;
+    while let Some(line) = lines.get(n) {
+        let rest = &lines[n + 1..];
+        let skipped = if starts(line, NOT_HUMAN) {
+            None
+        } else if line.starts_with(MAIL) {
+            mail_length(rest)
+        } else if starts(line, WITH_BODY) {
+            next_notice(rest)
+        } else if line.starts_with("[Conversation context carried over") {
+            rest.iter().position(|l| l.starts_with("[End of prior conversation")).map(|at| at + 1)
+        } else if line.starts_with("[Orca: ") {
+            notice_length(line, rest)
+        } else {
+            if !line.starts_with("[Request interrupted by user") {
+                kept.push(*line);
+            }
+            Some(0)
+        };
+        match skipped {
+            Some(count) => n += 1 + count,
+            None => break,
+        }
+    }
+    kept.join("\n")
+}
+
+fn next_notice(rest: &[&str]) -> Option<usize> {
+    rest.iter().position(|line| {
+        ["[Orca", "[Your ", MAIL].iter().any(|head| line.starts_with(head))
+    })
+}
+
+/// 안내 한 줄 뒤에 「<<<」와 「>>>」로 묶은 자료가 바로 붙기도 하고, 안내의 대괄호가 그 뒤에서 닫히기도 한다.
+fn notice_length(line: &str, rest: &[&str]) -> Option<usize> {
+    let next = rest.first().copied().unwrap_or_default();
+    let closed = line.ends_with(']');
+    let Some(mark) = next.strip_prefix("<<<") else {
+        return if closed && next.is_empty() { Some(0) } else { next_notice(rest) };
+    };
+    let end = rest.iter().position(|line| line.strip_prefix(">>>") == Some(mark))? + 1;
+    if closed {
+        return Some(end);
+    }
+    Some(end + rest[end..].iter().position(|line| line.ends_with(']'))? + 1)
+}
+
+/// 메일의 본문에도 비슷한 줄이 있을 수 있어 마지막 끝 표시까지 뺀다.
+fn mail_length(rest: &[&str]) -> Option<usize> {
+    let note = rest.iter().rposition(|line| line.starts_with(MAIL_NOTE) && line.ends_with(']'));
+    let bar = |at: &usize| {
+        let ruled = !rest[*at].is_empty() && rest[*at].chars().all(|c| c == '─');
+        ruled && rest[at + 1..].iter().find(|l| !l.is_empty()).is_some_and(|l| l.starts_with("[Orca: "))
+    };
+    note.or_else(|| (0..rest.len()).rev().find(bar)).map(|at| at + 1)
 }
 
 static REMINDER: LazyLock<Regex> =

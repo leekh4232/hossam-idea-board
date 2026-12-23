@@ -1,8 +1,9 @@
 'use strict';
 const { invoke } = window.__TAURI__.core;
 const $ = id => document.getElementById(id);
-const app = $('app'), board = $('board'), world = $('world'), inp = $('inp');
-const W = 252, GAP = 24, HEAD = 52, ITEM_W = W - 16, IDLE_MS = 3000;
+const app = $('app'), board = $('board'), world = $('world'), linksEl = $('links'), inp = $('inp');
+const W = 252, GAP = 24, HEAD = 52, ITEM_W = W - 16, IDLE_MS = 3000, NAIL = 'http://www.w3.org/2000/svg';
+const SKINS = [['studio', '스튜디오'], ['chalk', '칠판'], ['night', '밤'], ['mono', '모노']];
 const KIND = {
   단어: '<circle cx="8" cy="8" r="2.500" fill="currentColor" stroke="none"/>',
   문장: '<path d="M2.500 5h11M2.500 8h11M2.500 11h6"/>',
@@ -18,7 +19,7 @@ let busy = null;    // 글을 묶는 AI를 기다리는 동안 { count, ids, cal
 let failed = null;  // 글 묶기가 실패했으면 { text, retry }
 // 한 번 보냈거나 되돌려 놓은 글. 이런 글만 남았을 때는 저절로 AI를 부르지 않는다.
 const tried = new Set();
-const conf = { when: 'auto', ai: 'Claude Code' };
+const conf = { when: 'auto', ai: 'Claude Code', skin: 'studio', view: 'note' };
 const pos = new Map(), els = new Map();
 const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const kindOf = s => /[?？]$|(까|나요|는가|는지|을지|ㄹ지)$/.test(s) ? '질문' : /(다|요|죠|자|네)[.!]?$/.test(s) && !/(필요|중요|개요)$/.test(s) && /\s/.test(s) ? '문장' : /\s/.test(s) && s.length > 9 ? '메모' : '단어';
@@ -85,20 +86,31 @@ function persist() {
 function saveSettings() { invoke('save_settings', { settings: conf }).catch(e => say(`설정을 저장하지 못했습니다. ${e}`, 15000)); }
 
 /* ---------- 크기 재기 ---------- */
-const heights = new Map();
-const probe = Object.assign(document.createElement('div'), { className: 'item probe', innerHTML: '<span class="txt"></span><button class="ai">AI</button>' });
-probe.style.width = ITEM_W + 'px';
-world.append(probe);
-function heightOf({ text, ai }) {
-  const key = `${ai}${text}`;
-  if (!heights.has(key)) { probe.firstChild.textContent = text; probe.lastChild.hidden = !ai; heights.set(key, probe.offsetHeight); }
-  return heights.get(key);
+const cache = new Map();
+const probe = Object.assign(document.createElement('div'), { innerHTML: '<span class="txt"></span><button class="ai">AI</button>' });
+const probeT = Object.assign(document.createElement('div'), { className: 'probe-t' });
+world.append(probe, probeT);
+function sizeOf({ text, ai }, leaf) {
+  const key = `${leaf}${!!ai}${text}`;
+  if (!cache.has(key)) {
+    probe.className = 'item probe' + (leaf ? ' leaf' : '');
+    probe.style.width = leaf ? 'max-content' : ITEM_W + 'px'; probe.style.maxWidth = leaf ? '260px' : 'none';
+    probe.firstChild.textContent = text; probe.lastChild.hidden = !ai;
+    cache.set(key, { w: probe.offsetWidth + (leaf ? 1 : 0), h: probe.offsetHeight });
+  }
+  return cache.get(key);
+}
+function titleWidth(text, big) {
+  const cs = getComputedStyle(app);
+  probeT.style.font = big ? '700 17px/24px ' + cs.getPropertyValue('--f-ui') : `${cs.getPropertyValue('--title-weight')} ${cs.getPropertyValue('--title-size')}/28px ${cs.getPropertyValue('--f-title')}`;
+  probeT.textContent = text;
+  return probeT.offsetWidth + 4;
 }
 
 /* ---------- 배치 ---------- */
 const hit = (a, b) => a.x < b.x + b.w + GAP && b.x < a.x + a.w + GAP && a.y < b.y + b.h + GAP && b.y < a.y + a.h + GAP;
 function layoutNotes(fixed) {
-  for (const g of state.groups) { g.w = W; g.h = Math.max(112, HEAD + 14 + g.items.reduce((s, i) => s + heightOf(i) + 2, 0)); }
+  for (const g of state.groups) { g.w = W; g.h = Math.max(112, HEAD + 14 + g.items.reduce((s, i) => s + sizeOf(i, false).h + 2, 0)); }
   const cols = Math.min(5, Math.max(3, Math.floor((board.clientWidth - leftPad() - 60) / (W + GAP))));
   const placed = [];
   const push = g => { for (let o; (o = placed.find(p => hit(g, p)));) g.y = o.y + o.h + GAP; placed.push(g); };
@@ -117,11 +129,44 @@ function layoutNotes(fixed) {
   for (const g of state.groups) {
     pos.set(g.id, { x: g.x, y: g.y, w: g.w, h: g.h });
     let y = g.y + HEAD;
-    for (const i of g.items) { const h = heightOf(i); pos.set(i.id, { x: g.x + 8, y, w: ITEM_W, h }); y += h + 2; }
+    for (const i of g.items) { const h = sizeOf(i, false).h; pos.set(i.id, { x: g.x + 8, y, w: ITEM_W, h }); y += h + 2; }
+  }
+}
+const mapLinks = [], zones = new Map();  // zones: 마인드맵에서 그룹마다 글을 받는 자리
+function layoutMap() {
+  mapLinks.length = 0;
+  const rw = titleWidth(state.title, true) + 48;
+  pos.set('root', { x: -rw / 2, y: -26, w: rw, h: 52 });
+  const need = g => Math.max(38, g.items.reduce((s, i) => s + sizeOf(i, true).h + 8, -8));
+  const load = { '-1': 0, 1: 0 };
+  for (const g of state.groups) if (g.side) load[g.side] += need(g) + 34;
+  for (const g of state.groups) if (!g.side) { g.side = load[1] <= load[-1] ? 1 : -1; load[g.side] += need(g) + 34; }
+  for (const side of [1, -1]) {
+    const list = state.groups.filter(g => g.side === side);
+    let y = -(list.reduce((s, g) => s + need(g) + 34, -34)) / 2;
+    for (const g of list) {
+      const h = need(g), pw = titleWidth(g.name) + 38, cy = y + h / 2, near = rw / 2 + 84;
+      const p = { x: side > 0 ? near : -near - pw, y: cy - 19, w: pw, h: 38 };
+      pos.set(g.id, p);
+      const color = 'c' + g.color, cx = side * rw / 2;
+      mapLinks.push({ id: g.id, color, main: true, a: [cx, 0], b: [side * near, cy] });
+      const leaves = g.items.reduce((s, i) => s + sizeOf(i, true).h + 8, -8);
+      let ly = cy - leaves / 2, far = side * (near + pw);
+      for (const i of g.items) {
+        const m = sizeOf(i, true), lx = side * (near + pw + 46);
+        pos.set(i.id, { x: side > 0 ? lx : lx - m.w, y: ly, w: m.w, h: m.h });
+        mapLinks.push({ id: i.id, color, a: [side * (near + pw), cy], b: [lx, ly + m.h / 2] });
+        far = side * Math.max(Math.abs(far), near + pw + 46 + m.w); ly += m.h + 8;
+      }
+      const x1 = side > 0 ? near : far, x2 = side > 0 ? far : -near;
+      zones.set(g.id, { x: x1 - 14, y: y - 14, w: x2 - x1 + 28, h: h + 28 });
+      y += h + 34;
+    }
   }
 }
 
 /* ---------- 그리기 ---------- */
+const isMap = () => conf.view === 'map';
 function place(el, p) { el.style.transform = `translate(${p.x}px,${p.y}px)`; el.style.width = p.w + 'px'; }
 function makeGroup(g) {
   const el = document.createElement('div');
@@ -137,13 +182,13 @@ function makeItem(i) {
 }
 // from: 미분류에서 날아올 글의 처음 자리. fixed: 방금 놓아서 자리를 지킬 그룹.
 function render({ from, fixed } = {}) {
-  const live = new Set();
-  layoutNotes(fixed);
+  const map = isMap(), live = new Set();
+  layoutNotes(fixed); if (map) layoutMap();
   state.groups.forEach((g, n) => {
     live.add(g.id);
     let el = els.get(g.id); const fresh = !el;
     if (fresh) { el = makeGroup(g); els.set(g.id, el); world.append(el); }
-    el.className = `group c${g.color}`;
+    el.className = `group c${g.color}${map ? ' pill' : ''}`;
     const t = el.firstChild;
     if (t.contentEditable !== 'plaintext-only') t.textContent = g.name;
     t.setAttribute('aria-label', `그룹 이름 ${g.name}, 눌러서 바꾸기`);
@@ -156,7 +201,7 @@ function render({ from, fixed } = {}) {
       live.add(i.id);
       let it = els.get(i.id); const born = !it;
       if (born) { it = makeItem(i); els.set(i.id, it); world.append(it); }
-      it.className = `item c${g.color}`;
+      it.className = `item c${g.color}${map ? ' leaf' : ''}`;
       const kind = kindOf(i.text);
       it.firstChild.innerHTML = KIND[kind];
       if (it.children[1].contentEditable !== 'plaintext-only') it.children[1].textContent = i.text;
@@ -169,10 +214,25 @@ function render({ from, fixed } = {}) {
     }
   });
   for (const [id, el] of els) if (!live.has(id)) { el.remove(); els.delete(id); }
+  if (map) { $('root').textContent = state.title; place($('root'), pos.get('root')); drawLinks(); }
   if (document.activeElement !== $('title')) $('title').value = state.title;
   $('empty').hidden = talkOn() || !!(state.groups.length || state.pending.length);
+  $('root').hidden = !$('empty').hidden;
   $('undo').disabled = !history.length;
   renderDock(); renderTalk();
+}
+const paths = new Map();
+function drawLinks() {
+  const live = new Set();
+  for (const l of mapLinks) {
+    live.add(l.id);
+    let p = paths.get(l.id);
+    if (!p) { p = document.createElementNS(NAIL, 'path'); paths.set(l.id, p); linksEl.append(p); }
+    const [x1, y1] = l.a, [x2, y2] = l.b, mx = (x1 + x2) / 2, d = `M${x1} ${y1}C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}`;
+    // 선은 d 속성으로 그린다. 스타일의 d는 지원하는 화면 엔진에서 선을 부드럽게 움직일 뿐이다.
+    p.setAttribute('class', l.color + (l.main ? ' main' : '')); p.setAttribute('d', d); p.style.d = `path("${d}")`;
+  }
+  for (const [id, p] of paths) if (!live.has(id)) { p.remove(); paths.delete(id); }
 }
 function renderDock() {
   const n = state.pending.length, dropping = talkOn() && !!drag && drag.on && drag.type === 'item', tray = n || busy || failed || dropping;
@@ -206,8 +266,9 @@ function applyView(ease) {
   world.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.k})`;
   $('zPct').textContent = Math.round(view.k * 100) + '%';
 }
+const zoneOf = g => (isMap() ? zones : pos).get(g.id);
 function bounds() {
-  const z = state.groups.map(g => pos.get(g.id));
+  const z = state.groups.map(zoneOf); if (isMap()) z.push(pos.get('root'));
   if (!z.length) return null;
   const x = Math.min(...z.map(r => r.x)), y = Math.min(...z.map(r => r.y));
   return { x, y, w: Math.max(...z.map(r => r.x + r.w)) - x, h: Math.max(...z.map(r => r.y + r.h)) - y };
@@ -217,7 +278,7 @@ function fit(ease = true) {
   const b = bounds(), left = leftPad(), bw = board.clientWidth - left, bh = board.clientHeight - dockTop();
   if (!b) { view = { x: left + bw / 2, y: bh / 2, k: 1 }; return applyView(ease); }
   const k = Math.max(.35, Math.min(1.1, (bw - 72) / b.w, (bh - 56) / b.h));
-  view = { k, x: left + (bw - b.w * k) / 2 - b.x * k, y: Math.max(28, (bh - b.h * k) / 2) - b.y * k };
+  view = { k, x: left + (bw - b.w * k) / 2 - b.x * k, y: (isMap() ? (bh - b.h * k) / 2 : Math.max(28, (bh - b.h * k) / 2)) - b.y * k };
   applyView(ease);
 }
 function fitIfHidden() {
@@ -372,16 +433,18 @@ function startDrag() {
   drag.on = true; board.setPointerCapture(drag.id);
   if (drag.type === 'pan') return board.classList.add('pan');
   drag.el.classList.add('drag');
-  if (drag.type === 'item') { renderDock(); drag.el.style.zIndex = 9999; return; }
+  if (drag.type === 'item') { renderDock(); drag.el.style.zIndex = 9999; return hideLink(drag.el.dataset.i); }
   const g = state.groups.find(o => o.id === drag.el.dataset.g);
   drag.ids = [g.id, ...g.items.map(i => i.id)];
-  drag.ids.forEach((id, n) => { const el = els.get(id); el.classList.add('drag'); el.style.zIndex = 9990 + (n ? 1 : 0); });
+  drag.ids.forEach((id, n) => { const el = els.get(id); el.classList.add('drag'); el.style.zIndex = 9990 + (n ? 1 : 0); hideLink(id); });
 }
+// 끄는 동안 선을 감춘다. 다시 그리면 돌아온다.
+function hideLink(id) { const p = paths.get(id); if (p) p.classList.add('off'); }
 // 놓을 곳을 정하고 표시한다.
 function aimDrop(e, w) {
   const id = drag.el.dataset.i, under = document.elementFromPoint(e.clientX, e.clientY);
   drag.to = null; drag.back = !!(under && under.closest('.dock')); drag.out = !(under && under.closest('.board,.dock'));
-  const g = !drag.back && !drag.out && state.groups.find(o => inside(pos.get(o.id), w, 6));
+  const g = !drag.back && !drag.out && state.groups.find(o => inside(zoneOf(o), w, isMap() ? 0 : 6));
   for (const o of state.groups) els.get(o.id).classList.toggle('over', o === g);
   $('dock').classList.toggle('over', drag.back);
   mark.hidden = !g; ghost.hidden = !!g || drag.back || drag.out;
@@ -389,7 +452,7 @@ function aimDrop(e, w) {
     const rest = g.items.filter(i => i.id !== id), n = rest.filter(i => { const p = pos.get(i.id); return p.y + p.h / 2 < w.y; }).length;
     drag.to = { g, n };
     const near = rest[n] ? pos.get(rest[n].id) : null, last = rest.length ? pos.get(rest[rest.length - 1].id) : null, gp = pos.get(g.id);
-    const y = near ? near.y - 2 : last ? last.y + last.h : gp.y + HEAD;
+    const y = near ? near.y - (isMap() ? 5 : 2) : last ? last.y + last.h + (isMap() ? 2 : 0) : gp.y + (isMap() ? gp.h + 4 : HEAD);
     const r = near || last || { x: gp.x + 8, w: gp.w - 16 };
     mark.className = 'mark c' + g.color; place(mark, { x: r.x, y, w: r.w }); mark.style.zIndex = 9998;
   } else if (!ghost.hidden) { place(ghost, { x: w.x - drag.dx - 8, y: w.y - drag.dy - HEAD, w: W }); ghost.style.height = '132px'; }
@@ -406,6 +469,7 @@ function endDrag(e, cancel) {
   if (d.type === 'group') {
     const g = state.groups.find(o => o.id === d.el.dataset.g); if (!g) return render();
     save();
+    if (isMap()) { state.groups.splice(state.groups.indexOf(g), 1); insertBySide(g, w); return render(); }
     g.x += (e.clientX - d.sx) / view.k; g.y += (e.clientY - d.sy) / view.k; return render({ fixed: g });
   }
   const id = d.el.dataset.i, old = groupOf(id); if (!old) return render();
@@ -416,11 +480,18 @@ function endDrag(e, cancel) {
   else if (d.to) { d.to.g.items.splice(d.to.n, 0, item); if (d.to.g !== old) item.pinned = true; }
   else {
     item.pinned = true;
-    fixed = newGroup(nameFor(item), { items: [item], x: w.x - d.dx - 8, y: w.y - d.dy - HEAD });
-    state.groups.push(fixed);
+    const g = newGroup(nameFor(item), { items: [item] });
+    if (isMap()) insertBySide(g, w);
+    else { g.x = w.x - d.dx - 8; g.y = w.y - d.dy - HEAD; state.groups.push(g); fixed = g; }
   }
   state.groups = state.groups.filter(g => g.items.length);
   render({ fixed }); if (d.back) schedule();
+}
+// 마인드맵에서 놓은 자리에 맞춰 그룹의 쪽과 차례를 정한다.
+function insertBySide(g, p) {
+  g.side = p.x < 0 ? -1 : 1;
+  const next = state.groups.findIndex(o => o.side === g.side && pos.get(o.id).y + 19 > p.y);
+  state.groups.splice(next < 0 ? state.groups.length : next, 0, g);
 }
 function sendBack(items) {
   for (const i of items) { i.pinned = false; tried.delete(i.id); }
@@ -695,19 +766,20 @@ function renderNow() {
   }
   $('now').replaceWith(box);
 }
-const FLASH = [{ outline: '3px solid currentColor', outlineOffset: '4px' }, { outline: '3px solid transparent', outlineOffset: '4px' }];
+const flash = (el, gap) => el.animate(['currentColor', 'transparent'].map(color => ({ outline: `3px solid ${color}`, outlineOffset: `${gap}px` })), 1600);
 function locate(id) {
   if (!groupOf(id)) return;
   const p = pos.get(id), x = p.x * view.k + view.x, y = p.y * view.k + view.y;
   if (x < leftPad() || y < 0 || x + p.w * view.k > board.clientWidth || y + p.h * view.k > board.clientHeight) fit();
-  els.get(id).animate(FLASH, 1600);
+  // 마인드맵의 글은 벽 위에 바로 놓여, 글자색 테두리가 어두운 벽에 묻히지 않게 안쪽에 그린다.
+  flash(els.get(id), isMap() ? -3 : 4);
 }
 function toSource(id) {
   const t = talk.turns.find(o => o.notes.some(n => n.id === id));
   if (!t) return say('고치기 전의 답에서 나온 글이라 대화에 남아 있지 않습니다');
   if (!talkOn()) setWay('talk');
   const el = log.querySelector(`[data-t="${t.id}"]`);
-  log.scrollTo({ top: el.offsetTop - 32, behavior: 'smooth' }); el.animate(FLASH, 1600);
+  log.scrollTo({ top: el.offsetTop - 32, behavior: 'smooth' }); flash(el, 4);
 }
 
 function grow() { ans.style.height = 'auto'; ans.style.height = Math.min(180, ans.scrollHeight) + 'px'; $('send').disabled = talk.status === 'wait' || !ans.value.trim(); }
@@ -878,7 +950,7 @@ $('newBoard').onclick = newTopic;
 
 /* ---------- 설정 ---------- */
 function closePops() { document.querySelectorAll('.pop').forEach(p => { p.hidden = true; }); document.querySelectorAll('[data-pop]').forEach(b => b.setAttribute('aria-expanded', 'false')); }
-function openPop(name) { const p = $('pop-' + name), was = !p.hidden; closePops(); if (was) return; if (name === 'boards') { $('boardFind').value = ''; listTopics(); } else showInstalled(); p.hidden = false; document.querySelector(`[data-pop=${name}]`).setAttribute('aria-expanded', 'true'); }
+function openPop(name) { const p = $('pop-' + name), was = !p.hidden; closePops(); if (was) return; if (name === 'boards') { $('boardFind').value = ''; listTopics(); } else if (name === 'set') showInstalled(); p.hidden = false; document.querySelector(`[data-pop=${name}]`).setAttribute('aria-expanded', 'true'); }
 document.querySelectorAll('[data-pop]').forEach(b => { b.onclick = () => openPop(b.dataset.pop); });
 document.querySelectorAll('input[name=when]').forEach(r => { r.onchange = () => { conf.when = r.value; saveSettings(); renderDock(); schedule(); }; });
 document.querySelectorAll('input[name=ai]').forEach(r => { r.onchange = () => { conf.ai = r.value; failed = null; saveSettings(); render(); }; });
@@ -886,6 +958,22 @@ function setAi(name) { conf.ai = name; showSettings(); saveSettings(); }
 function showSettings() {
   for (const name of ['when', 'ai']) document.querySelector(`input[name=${name}][value="${conf[name]}"]`).checked = true;
 }
+// 스킨과 보기 방식은 주제마다가 아니라 앱 전체에 적용한다.
+function showLook() {
+  if (!SKINS.some(([id]) => id === conf.skin)) conf.skin = 'studio';
+  Object.assign(app.dataset, { skin: conf.skin, mode: conf.view }); cache.clear();
+  $('mNote').setAttribute('aria-pressed', !isMap()); $('mMap').setAttribute('aria-pressed', isMap());
+  $('skins').style.setProperty('--sel', getComputedStyle(app).getPropertyValue('--accent'));
+  document.querySelectorAll('.skin').forEach(b => b.setAttribute('aria-pressed', b.dataset.skin === conf.skin));
+}
+function setSkin(name) { conf.skin = name; showLook(); saveSettings(); render(); fitIfHidden(); }
+function setView(name) { conf.view = name; showLook(); saveSettings(); render(); fit(); }
+$('mNote').onclick = () => setView('note'); $('mMap').onclick = () => setView('map');
+$('skins').append(...SKINS.map(([id, label]) => {
+  const b = button('skin', '', () => setSkin(id)); b.dataset.skin = id;
+  b.innerHTML = '<i><u class="c1"></u><u class="c3"></u><u class="c4"></u></i><span></span>'; b.lastChild.textContent = label;
+  return b;
+}));
 async function showInstalled() {
   const has = await invoke('installed_ais');
   for (const ai of ['claude', 'codex']) $('has-' + ai).textContent = has[ai] ? '이 컴퓨터에 설치됨' : '이 컴퓨터에서 찾지 못함';
@@ -900,7 +988,7 @@ async function start() {
     if (data) Object.assign(conf, data);
     if (kept) notices.push(`저장된 설정을 읽을 수 없어 따로 보존하고 기본값을 씁니다. ${kept}`);
   } catch (e) { notices.push(`설정을 읽지 못해 기본값을 씁니다. ${e}`); }
-  showSettings();
+  showSettings(); showLook();
   try {
     const kept = await invoke('move_old_board');
     if (kept) notices.push(`예전 보드를 읽을 수 없어 따로 보존했습니다. ${kept}`);

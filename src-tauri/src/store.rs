@@ -163,10 +163,24 @@ enum When {
     Each,
 }
 
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum View {
+    #[default]
+    Note,
+    Map,
+}
+
+/// 기본값이 있는 칸은 앞 버전의 settings.json에 없던 것이다.
 #[derive(Serialize, Deserialize)]
 pub struct Settings {
     when: When,
     ai: Ai,
+    /// 화면이 모르는 이름이면 기본 스킨을 쓴다.
+    #[serde(default)]
+    skin: String,
+    #[serde(default)]
+    view: View,
 }
 
 #[derive(Serialize)]

@@ -19,7 +19,7 @@ pub const MAKING: Job = Job {
     system_prompt: "너는 고른 글을 업무 초안으로 엮는 편집자다.",
     claude_model: "claude-sonnet-5-6",
     codex_model: "gpt-6.2-sol",
-    timeout: Duration::from_secs(30),
+    timeout: Duration::from_secs(90),
 };
 /// 한 번에 보낼 글의 양. 넘으면 앱이 덜어 내지 않고 사람이 줄이게 한다.
 const LIMIT: Budget = Budget { chars: 12000, pieces: 200 };

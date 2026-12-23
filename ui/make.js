@@ -82,7 +82,9 @@ const markOf = ({ mark, basis }) => mark === 'evidence' ? `〔원문 근거 ${ba
 const noMark = s => s.replace(/〔/g, '[').replace(/〕/g, ']');
 // Slidev는 {{ }}를 실행하고 $를 수식으로, >로 끝나는 주석을 노트의 끝으로 읽는다. 글자로만 남게 한다.
 const slideText = s => mdText(s.replace(/\{(?=\{)/g, '{ ')).replace(/\$/g, '\\$').replace(/\\?>/g, '&gt;');
-const textFor = kind => s => (kind === 'slides' ? slideText : mdText)(noMark(s));
+// 프롬프트는 그려 보지 않고 글자 그대로 붙여 넣으므로 「1~6줄」 앞의 \를 뺀다.
+const promptText = s => mdText(s).replace(/\\~/g, '~');
+const textFor = kind => s => ({ prompt: promptText, doc: mdText, slides: slideText })[kind](noMark(s));
 
 function toDraft(kind, { title, sections }) {
   const clean = textFor(kind), line = item => `${clean(item.text)} ${markOf(item)}`;

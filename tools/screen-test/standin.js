@@ -173,6 +173,7 @@ const COMMANDS = {
   load_settings: command({}, function () { return { data: this.get('settings'), kept: null }; }),
   save_settings: command({ settings: Settings }, function ({ settings }) { this.put('settings', settings); }),
   installed_ais: command({}, () => ({ claude: true, codex: true })),
+  read_usage: command({ ai: AI }, () => ({ at: Date.now(), windows: [{ name: '5시간', used_percent: 25, resets_at: null, state: null }] })),
   list_topics: command({}, function () {
     const topics = [...this.disk.keys()].filter(f => f.startsWith('topics/')).map(f => {
       const t = this.get(f), texts = [...t.groups.flatMap(g => [g.name, ...g.items.map(i => i.text)]), ...t.pending.map(i => i.text)];

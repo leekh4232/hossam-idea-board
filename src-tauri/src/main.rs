@@ -12,6 +12,7 @@ mod past;
 mod read;
 mod source;
 mod store;
+mod usage;
 
 #[global_allocator]
 static MEMORY: read::Capped = read::Capped;
@@ -78,6 +79,7 @@ fn main() {
             source::delete_source,
             source::hide_in,
             source::allow_sources,
+            usage::read_usage,
         ])
         .build(tauri::generate_context!())
         .expect("앱을 시작하지 못함")

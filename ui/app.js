@@ -1,5 +1,12 @@
 'use strict';
-const { invoke } = window.__TAURI__.core;
+const callApp = window.__TAURI__.core.invoke;
+// AI를 부른 명령이 끝나면 상태표시줄(usage.js)이 사용량을 다시 본다.
+const CALLS_AI = new Set(['ask_ai', 'ask_talk', 'make_draft', 'run_digest', 'imagine']);
+function invoke(name, args) {
+  const answer = callApp(name, args);
+  if (CALLS_AI.has(name)) answer.then(usageMayChange, usageMayChange);
+  return answer;
+}
 const $ = id => document.getElementById(id);
 const app = $('app'), board = $('board'), world = $('world'), linksEl = $('links'), inp = $('inp');
 const W = 252, GAP = 24, HEAD = 52, ITEM_W = W - 16, IDLE_MS = 3000, NAIL = 'http://www.w3.org/2000/svg';
@@ -773,7 +780,7 @@ function renderTalk(toEnd) {
   ans.placeholder = status === 'wait' ? '기다리는 동안 다음 생각을 적어 둘 수 있습니다' : status === 'idle' && !split ? '예: 봄에 열 강의, 새 앱 아이디어, 이사 준비' : '떠오르는 대로 답해 보세요';
   $('send').textContent = status === 'wait' ? '기다리는 중' : status === 'idle' ? '시작하기' : '답하기';
   $('send').disabled = status === 'wait' || !ans.value.trim();
-  $('foot').textContent = `적은 글은 ${conf.ai}를 거쳐 ${SENT[conf.ai]} 전송됩니다. ` + (calls ? `이 주제에서 AI를 ${calls}번 불렀습니다.` : '답할 때마다 AI를 한 번 부릅니다.');
+  $('foot').textContent = `적은 글은 ${conf.ai}를 거쳐 ${SENT[conf.ai]} 전송됩니다. ` + (calls ? `이 앱이 이 주제에서 AI를 부른 횟수: ${calls}번(계정 사용량과 별개).` : '답할 때마다 AI를 한 번 부릅니다.');
   persist();
 }
 // 보드를 만질 때마다 질문이 다시 떠오르지 않도록, 내용이 바뀐 때만 새로 그린다.
@@ -998,18 +1005,21 @@ $('newBoard').onclick = newTopic;
 
 /* ---------- 설정 ---------- */
 function closePops() { document.querySelectorAll('.pop').forEach(p => { p.hidden = true; }); document.querySelectorAll('[data-pop]').forEach(b => b.setAttribute('aria-expanded', 'false')); }
-function openPop(name) { const p = $('pop-' + name), was = !p.hidden; closePops(); if (was) return; if (name === 'boards') { $('boardFind').value = ''; listTopics(); } else if (name === 'set') showInstalled(); p.hidden = false; document.querySelector(`[data-pop=${name}]`).setAttribute('aria-expanded', 'true'); }
+function openPop(name) { const p = $('pop-' + name), was = !p.hidden; closePops(); if (was) return; if (name === 'boards') { $('boardFind').value = ''; listTopics(); } else if (name === 'set' || name === 'ai') showInstalled(); p.hidden = false; document.querySelector(`[data-pop=${name}]`).setAttribute('aria-expanded', 'true'); }
 document.querySelectorAll('[data-pop]').forEach(b => { b.onclick = () => openPop(b.dataset.pop); });
 document.querySelectorAll('input[name=when]').forEach(r => { r.onchange = () => { conf.when = r.value; saveSettings(); renderDock(); schedule(); }; });
-document.querySelectorAll('input[name=ai]').forEach(r => { r.onchange = () => { conf.ai = r.value; failed = null; saveSettings(); render(); renderAiInSources(); }; });
+document.querySelectorAll('input[name=ai]').forEach(r => { r.onchange = () => chooseAi(r.value); });
+// 설정과 상태표시줄에서 사람이 AI를 고르는 길
+function chooseAi(name) { failed = null; setAi(name); render(); }
 function setAi(name) { conf.ai = name; showSettings(); saveSettings(); renderAiInSources(); }
 function showSettings() {
   for (const name of ['when', 'ai']) document.querySelector(`input[name=${name}][value="${conf[name]}"]`).checked = true;
+  showAi();
 }
 // 스킨과 보기 방식은 주제마다가 아니라 앱 전체에 적용한다.
 function showLook() {
   if (!SKINS.some(([id]) => id === conf.skin)) conf.skin = 'studio';
-  Object.assign(app.dataset, { skin: conf.skin, mode: conf.view }); cache.clear();
+  Object.assign(app.dataset, { skin: conf.skin, mode: conf.view }); $('status').dataset.skin = conf.skin; cache.clear();
   $('mNote').setAttribute('aria-pressed', !isMap()); $('mMap').setAttribute('aria-pressed', isMap());
   $('skins').style.setProperty('--sel', getComputedStyle(app).getPropertyValue('--accent'));
   document.querySelectorAll('.skin').forEach(b => b.setAttribute('aria-pressed', b.dataset.skin === conf.skin));
@@ -1024,7 +1034,7 @@ $('skins').append(...SKINS.map(([id, label]) => {
 }));
 async function showInstalled() {
   const has = await invoke('installed_ais');
-  for (const ai of ['claude', 'codex']) $('has-' + ai).textContent = has[ai] ? '이 컴퓨터에 설치됨' : '이 컴퓨터에서 찾지 못함';
+  for (const ai of ['claude', 'codex']) document.querySelectorAll('.has-' + ai).forEach(el => { el.textContent = has[ai] ? '이 컴퓨터에 설치됨' : '이 컴퓨터에서 찾지 못함'; });
 }
 
 /* ---------- 시작 ---------- */

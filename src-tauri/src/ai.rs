@@ -5,6 +5,7 @@ use crate::evidence::{self, Budget, Chosen, Passage};
 use crate::make::MAKING;
 use crate::source;
 use crate::store::{Ask, Choice};
+use crate::usage;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::ffi::OsString;
@@ -80,6 +81,22 @@ static TALK_WITH_MATERIAL: LazyLock<Job> = LazyLock::new(|| {
 static STOPPED: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 const EVERY: u64 = u64::MAX;
 static RUNNING: AtomicUsize = AtomicUsize::new(0);
+
+/// 살아 있는 동안 stop_all이 기다려 줄, 띄운 프로세스 하나.
+pub struct Running;
+
+impl Running {
+    pub fn start() -> Self {
+        RUNNING.fetch_add(1, Ordering::SeqCst);
+        Running
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        RUNNING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum Ai {
@@ -286,6 +303,11 @@ pub fn stop_ai(call: u64) {
     STOPPED.lock().unwrap().push(call);
 }
 
+/// 앱을 끄는 중이면 true다.
+pub fn stopping() -> bool {
+    STOPPED.lock().unwrap().contains(&EVERY)
+}
+
 /// 앱을 끌 때 부른다. CLI는 따로 떼어 실행하므로 끝내지 않으면 앱이 꺼진 뒤에도 남는다.
 pub fn stop_all() {
     stop_ai(EVERY);
@@ -418,7 +440,10 @@ fn ask_and_wait<T: DeserializeOwned>(
         RunError::Stopped => "기다리기를 멈췄습니다.".to_string(),
     })?;
     let answer = match ai {
-        Ai::Claude => read_claude(&output.stdout),
+        Ai::Claude => {
+            usage::note_claude(&output.stdout);
+            read_claude(&output.stdout)
+        }
         Ai::Codex => read_codex(&output.stdout),
     };
     match answer {
@@ -441,7 +466,8 @@ fn prepare(command: &mut Command, job: &Job, ai: Ai, cache: &Path) -> std::io::R
                 .args(["--safe-mode", "--strict-mcp-config", "--disable-slash-commands"])
                 .args(["--tools", ""])
                 .args(["--system-prompt", job.system_prompt])
-                .args(["--no-session-persistence", "--output-format", "json"])
+                // 사용량은 한 줄에 사건 하나씩 오는 출력에만 있다. 이 형식에는 --verbose가 필요하다.
+                .args(["--no-session-persistence", "--output-format", "stream-json", "--verbose"])
                 .arg("--json-schema")
                 .arg(schema.to_string())
                 .env("CLAUDE_CODE_MAX_RETRIES", "0")
@@ -486,7 +512,7 @@ fn prepare(command: &mut Command, job: &Job, ai: Ai, cache: &Path) -> std::io::R
 }
 
 /// API 키 변수가 있으면 구독 대신 요금이 청구되므로 기본 변수만 남긴다.
-fn keep_only_basic_env(command: &mut Command, dirs: &[PathBuf]) {
+pub fn keep_only_basic_env(command: &mut Command, dirs: &[PathBuf]) {
     #[cfg(unix)]
     const KEPT: &[&str] = &["HOME", "USER", "LOGNAME", "SHELL", "LANG", "TMPDIR"];
     #[cfg(windows)]
@@ -512,7 +538,7 @@ fn keep_only_basic_env(command: &mut Command, dirs: &[PathBuf]) {
 }
 
 /// Finder에서 켠 앱은 PATH가 짧아, 두 CLI가 흔히 설치되는 폴더를 더한다.
-fn search_dirs(app: &AppHandle) -> Vec<PathBuf> {
+pub fn search_dirs(app: &AppHandle) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|path| std::env::split_paths(&path).collect())
         .unwrap_or_default();
@@ -533,7 +559,7 @@ fn search_dirs(app: &AppHandle) -> Vec<PathBuf> {
     dirs
 }
 
-fn find_program(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
+pub fn find_program(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
     #[cfg(unix)]
     let files = [name.to_string()];
     #[cfg(windows)]
@@ -574,9 +600,9 @@ fn run(
     let stdout = read_in_background(child.stdout.take());
     let stderr = read_in_background(child.stderr.take());
 
-    RUNNING.fetch_add(1, Ordering::SeqCst);
+    let running = Running::start();
     let ended = wait(&mut child, timeout, call);
-    RUNNING.fetch_sub(1, Ordering::SeqCst);
+    drop(running);
     let status = ended?;
     // 하위 프로세스가 출력 통로를 쥐고 있어도 끝없이 기다리지 않는다.
     let collect = |from: Receiver<String>| {
@@ -617,20 +643,20 @@ fn read_in_background(source: Option<impl Read + Send + 'static>) -> Receiver<St
 }
 
 #[cfg(unix)]
-fn detach(command: &mut Command) {
+pub fn detach(command: &mut Command) {
     use std::os::unix::process::CommandExt;
     command.process_group(0);
 }
 
 #[cfg(windows)]
-fn detach(command: &mut Command) {
+pub fn detach(command: &mut Command) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     command.creation_flags(CREATE_NO_WINDOW);
 }
 
 /// CLI가 띄운 하위 프로세스까지 끝낸다.
-fn kill_tree(child: &mut Child) {
+pub fn kill_tree(child: &mut Child) {
     #[cfg(unix)]
     // SAFETY: detach가 이 자식을 자기 그룹의 우두머리로 만들었고, 아직 거두지 않아 번호가 재사용되지 않는다.
     unsafe {
@@ -649,7 +675,11 @@ fn kill_tree(child: &mut Child) {
 
 /// 실패하면 까닭을 가릴 원문을 돌려준다.
 fn read_claude<T: DeserializeOwned>(stdout: &str) -> Result<T, String> {
-    let result: Value = serde_json::from_str(stdout).map_err(|_| stdout.to_string())?;
+    let events = stdout.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
+    let Some(result) = events.filter(|event| event["type"] == "result").last() else {
+        // 사건의 줄에는 까닭을 가리는 말과 우연히 같은 글자가 들 수 있어, 사람이 읽을 줄만 돌려준다.
+        return Err(stdout.lines().filter(|line| !line.starts_with('{')).collect::<Vec<_>>().join("\n"));
+    };
     let detail = || result["result"].as_str().or(result["subtype"].as_str()).unwrap_or_default();
     if result["is_error"] == true {
         return Err(detail().to_string());
@@ -686,5 +716,19 @@ fn explain(ai: Ai, detail: &str, stderr: &str) -> Failure {
         let line = detail.lines().find(filled).or(stderr.lines().rfind(filled));
         let short: String = line.unwrap_or("까닭을 알 수 없음").trim().chars().take(160).collect();
         format!("{label}가 정해진 답을 주지 않았습니다. ({short})").into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claude_의_사건_가운데_마지막_결과만_답으로_읽는다() {
+        let stdout = "{\"type\":\"rate_limit_event\"}\n{\"type\":\"result\",\"is_error\":false,\"structured_output\":{\"n\":1}}\n";
+        assert_eq!(read_claude::<Value>(stdout), Ok(json!({ "n": 1 })));
+        let failed = "{\"type\":\"system\",\"uuid\":\"401\"}\n{\"type\":\"result\",\"is_error\":true,\"result\":\"limit reached\"}";
+        assert_eq!(read_claude::<Value>(failed), Err("limit reached".into()));
+        assert_eq!(read_claude::<Value>("{\"type\":\"system\",\"uuid\":\"401\"}\n멈춤"), Err("멈춤".into()));
     }
 }

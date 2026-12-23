@@ -73,7 +73,20 @@
     <label class="opt"><input type="radio" name="ai" value="Claude Code" checked><span>Claude Code<small id="has-claude"></small></span></label>
     <label class="opt"><input type="radio" name="ai" value="Codex"><span>Codex<small id="has-codex"></small></span></label>
     <p>바로 적은 글과 대화의 답은 고른 AI 회사의 서버로 전송됩니다. 직접 옮긴 글과 직접 지은 이름은 AI가 바꾸지 않습니다.</p>
+    <h3>이 앱에 불편한 점이 있을 때</h3>
+    <button class="small" id="feedbackOpen">불편한 점 보내기</button>
   </aside>
+  <dialog class="feedback" id="feedback" aria-labelledby="fbName">
+    <h2 id="fbName">불편한 점 보내기</h2>
+    <p class="warn">이 앱의 GitHub 저장소에 공개 이슈로 등록됩니다. 제목과 내용, 보낸 GitHub 계정은 누구나 볼 수 있으니 비밀번호나 개인 정보는 적지 마세요.</p>
+    <p class="warn">주제, 보드, 대화, 자료의 글은 자동으로 붙이지 않습니다. 공개하면 안 되는 보드의 내용을 옮겨 적지 마세요.</p>
+    <label for="fbTitle">제목</label><input class="find" id="fbTitle" maxlength="256" placeholder="한 줄로 줄인 제목" autocomplete="off">
+    <label for="fbBody">내용</label><textarea class="find" id="fbBody" placeholder="무엇을 하다가 어떤 점이 불편했는지 적어 주세요."></textarea>
+    <p id="fbAbout"></p>
+    <div class="card" id="fbLogin" hidden><p>GitHub 로그인이 필요합니다. 브라우저에서 열린 페이지에 이 코드를 입력하고 허용하면 이어서 보냅니다.</p><div class="row"><input class="find" id="fbCode" readonly aria-label="로그인 코드"><button class="btn" id="fbCopy">코드 복사</button><button class="btn" id="fbBrowser">브라우저 다시 열기</button></div></div>
+    <div class="card" id="fbAgain" hidden><p>앞서 보낸 글이 이미 등록됐을 수 있습니다. 다시 보내면 같은 이슈가 두 개 생길 수 있습니다. 이슈 목록에서 먼저 확인하세요.</p><div class="row"><button class="btn main" id="fbList">이슈 목록 보기</button><button class="btn" id="fbResend">다시 보내기</button><button class="btn" id="fbDone">등록됐으니 글 지우기</button><button class="btn" id="fbStay">취소</button></div></div>
+    <footer><p id="fbStatus" role="status"></p><div class="row"><span id="fbWho"></span><button class="btn" id="fbOut" hidden>로그아웃</button><button class="btn" id="fbClose">닫기</button><button class="btn main" id="fbSend" disabled>전송</button></div></footer>
+  </dialog>
   <div class="toast" id="toast" hidden></div>
   <div class="sr" id="live" aria-live="polite"></div>
 </main>
@@ -83,5 +96,6 @@
 <script src="source.js"></script>
 <script src="make.js"></script>
 <script src="chat.js"></script>
+<script src="feedback.js"></script>
 </body>
 </html>

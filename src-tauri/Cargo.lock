@@ -1692,6 +1692,7 @@ dependencies = [
  "regex",
  "ruzstd",
  "scraper",
+ "security-framework",
  "serde",
  "serde_json",
  "tauri",
@@ -1700,6 +1701,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "ureq",
  "url",
+ "windows-sys 0.61.2",
  "zip",
 ]
 

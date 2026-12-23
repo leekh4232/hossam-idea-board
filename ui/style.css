@@ -354,3 +354,21 @@ button:disabled{cursor:default;opacity:.5}
 [data-skin=mono] :is(.pick,.basis p,.basis ul,.source,.piece,.sheet p.warn,.sheet .icon){border-radius:0}
 
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important;animation:none!important}}
+
+/* ---------- 불편한 점 보내기 ---------- */
+.feedback{width:min(620px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto;padding:18px 22px 0;border:1px solid var(--talk-line);border-radius:12px;background:var(--talk);color:var(--talk-ink)}
+.feedback::backdrop{background:rgba(0,0,0,.45)}
+.app .feedback :focus-visible{outline-color:var(--talk-ink)}
+.feedback h2{margin:0;font:700 21px/31px var(--f-title)}
+.feedback p{margin:8px 0 0;color:var(--talk-sub)}
+.feedback .warn{padding:9px 12px;border-radius:8px;background:var(--talk-2);color:var(--talk-ink);font-size:13px}
+.feedback label{display:block;margin:12px 0 4px;font-weight:600}
+.feedback textarea{display:block;height:130px;padding:10px 12px;resize:vertical}
+.feedback .card{margin-top:12px;padding:4px 12px 12px;border:1px solid var(--talk-line);border-radius:8px}
+.feedback .card .row{margin-top:10px}
+#fbCode{width:170px;font-size:18px;font-weight:700;letter-spacing:.06em}
+#fbStatus{color:var(--talk-ink);white-space:pre-line}
+#fbWho{flex:1;min-width:min(220px,100%);color:var(--talk-sub);font-size:13px}
+.feedback footer{position:sticky;bottom:0;margin-top:12px;padding:2px 0 16px;border-top:1px solid var(--talk-line);background:var(--talk)}
+.feedback footer .row{margin-top:10px}
+[data-skin=mono] :is(.feedback,.feedback .warn,.feedback .card){border-radius:0}

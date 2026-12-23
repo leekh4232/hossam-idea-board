@@ -586,7 +586,7 @@ addEventListener('keydown', e => {
   e.preventDefault(); e.stopPropagation(); document.execCommand(e.shiftKey ? 'redo' : 'undo');
 }, true);
 addEventListener('keydown', e => {
-  if (inSheet(e)) return;
+  if ($('feedback').open || inSheet(e)) return;
   if (isUndo(e)) { e.preventDefault(); return undo(); }
   if (e.key === 'Escape') { if (drag) endDrag(e, true); closePops(); }
   if (!isTyping(e.target) && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.length === 1 && e.key !== ' ') focusInput();

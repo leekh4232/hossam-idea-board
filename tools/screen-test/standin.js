@@ -295,5 +295,5 @@ const COMMANDS = {
   },
 };
 // 이 흐름에서 쓰지 않아 대역에 없는 명령
-const LEFT_OUT = ['ask_ai', 'fetch_source', 'reread_source', 'delete_source', 'paste_chat'];
+const LEFT_OUT = ['ask_ai', 'fetch_source', 'reread_source', 'delete_source', 'paste_chat', 'open_feedback', 'save_feedback', 'feedback_login', 'send_feedback', 'cancel_feedback', 'sign_out_feedback', 'open_feedback_page'];
 module.exports = { Standin, SHAPES, COMMANDS, LEFT_OUT, WITHHELD, ROOT, read };

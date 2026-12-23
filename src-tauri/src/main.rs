@@ -2,9 +2,11 @@
 
 mod ai;
 mod chat;
+mod credential;
 mod digest;
 mod evidence;
 mod export;
+mod feedback;
 mod make;
 mod past;
 mod read;
@@ -33,6 +35,7 @@ fn main() {
         .manage(export::Picked::default())
         .manage(source::Fresh::default())
         .manage(source::Bundle::default())
+        .manage(feedback::Feedback::default())
         .invoke_handler(tauri::generate_handler![
             store::move_old_board,
             store::list_topics,
@@ -52,6 +55,13 @@ fn main() {
             digest::imagine,
             export::pick_export,
             export::write_export,
+            feedback::open_feedback,
+            feedback::save_feedback,
+            feedback::feedback_login,
+            feedback::send_feedback,
+            feedback::cancel_feedback,
+            feedback::sign_out_feedback,
+            feedback::open_feedback_page,
             make::make_draft,
             make::list_drafts,
             make::save_draft,

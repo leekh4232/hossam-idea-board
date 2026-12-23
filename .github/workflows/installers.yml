@@ -1,0 +1,39 @@
+name: 설치 파일 만들기
+
+# 사람이 실행할 때만 돈다. 결과는 실행 결과물로만 남기고 릴리스는 만들지 않는다.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos
+            runner: macos-latest
+            file: dmg/*.dmg
+          - name: windows
+            runner: windows-latest
+            file: nsis/*-setup.exe
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - run: npm ci
+      # 러너에 들어 있는 Rust를 쓴다. --locked는 Cargo.lock에 적힌 버전만 쓰게 한다.
+      - run: npm run build -- -- --locked
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hossam-idea-board-${{ matrix.name }}
+          path: src-tauri/target/release/bundle/${{ matrix.file }}
+          if-no-files-found: error
+          retention-days: 14

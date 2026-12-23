@@ -14,7 +14,8 @@
         "width": 1360,
         "height": 860,
         "minWidth": 720,
-        "minHeight": 520
+        "minHeight": 520,
+        "browserAcceleratorKeys": false
       }
     ],
     "security": {
@@ -23,9 +24,13 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["app"],
+    "targets": ["app", "dmg", "nsis"],
     "category": "Productivity",
-    "macOS": { "signingIdentity": "-" },
+    "macOS": { "signingIdentity": "-", "minimumSystemVersion": "13.3" },
+    "windows": {
+      "webviewInstallMode": { "type": "embedBootstrapper" },
+      "nsis": { "installMode": "currentUser", "languages": ["Korean"] }
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

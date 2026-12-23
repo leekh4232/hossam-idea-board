@@ -63,6 +63,15 @@ struct Found {
     outdated: bool,
 }
 
+/// 합칠 때 어느 항목에도 들어가지 못한 것. steps[step].found[item]을 가리킨다.
+#[derive(Serialize, Deserialize)]
+struct Dropped {
+    step: usize,
+    item: usize,
+    /// 합치는 AI가 답이 나왔거나 뒤집혔다고 본 것.
+    outdated: bool,
+}
+
 /// AI를 한 번 부르는 일. parts가 비어 있으면 원문의 한 조각이고, 아니면 앞의 단계들을 합치는 일이다.
 #[derive(Serialize, Deserialize)]
 struct Step {
@@ -76,6 +85,9 @@ struct Step {
     /// 원문 위치가 없어서, 또는 합칠 때 빠져서 남기지 않은 항목의 개수.
     #[serde(default)]
     lost: usize,
+    /// 합칠 때 빠진 항목. 조각이거나, 이것을 적지 않던 앞 버전에서 합친 것이면 없다.
+    #[serde(default)]
+    dropped: Option<Vec<Dropped>>,
     #[serde(default)]
     ai: Option<Ai>,
 }
@@ -118,7 +130,7 @@ pub fn plan_digest(app: AppHandle, topic: String, id: String) -> Result<Digest, 
 }
 
 fn plan(sent: &[Passage]) -> Vec<Step> {
-    let step = |first, last, parts| Step { first, last, parts, found: None, lost: 0, ai: None };
+    let step = |first, last, parts| Step { first, last, parts, found: None, lost: 0, dropped: None, ai: None };
     let mut steps = Vec::new();
     let mut start = 0;
     while start < sent.len() {
@@ -154,33 +166,38 @@ pub async fn run_digest(app: AppHandle, ai: Ai, call: u64, topic: String, mut di
     let Step { first, last, ref parts, .. } = digest.steps[n];
     let sent = first.checked_sub(1).and_then(|start| digest.sent.get(start..last)).ok_or_else(broken)?;
     check_allowed(&app, &topic, &digest.id, ai, sent)?;
-    let (found, lost) = if parts.is_empty() {
+    let (found, lost, dropped) = if parts.is_empty() {
         if !TALK_MATERIAL.holds(sent) {
             return Err(broken().into());
         }
         let count = digest.steps.iter().filter(|step| step.parts.is_empty()).count();
         let request = json!({ "lines": evidence::numbered(sent), "part": { "number": n + 1, "of": count } });
         let raw: RawDigest = ai::ask(app.clone(), &DIGESTING, String::new(), ai, call, request).await?;
-        settle(raw.items, sent, first)
+        let (found, lost) = settle(raw.items, sent, first);
+        (found, lost, None)
     } else {
-        let children = parts.iter().map(|&part| digest.steps.get(part)?.found.as_ref());
-        let items: Vec<&Found> = children.collect::<Option<Vec<_>>>().ok_or_else(broken)?.into_iter().flatten().collect();
-        let list: Vec<Value> = items.iter().zip(1..).map(|(item, id)| {
+        let mut items: Vec<(usize, usize, &Found)> = Vec::new();
+        for &part in parts {
+            let found = digest.steps.get(part).and_then(|step| step.found.as_ref()).ok_or_else(broken)?;
+            items.extend(found.iter().enumerate().map(|(n, item)| (part, n, item)));
+        }
+        let list: Vec<Value> = items.iter().zip(1..).map(|((_, _, item), id)| {
             let places: Vec<&str> = item.basis.iter().filter_map(|&n| Some(digest.sent.get(n as usize - 1)?.place.as_str())).collect();
             json!({ "id": id, "sort": item.sort, "text": item.text, "places": places })
         }).collect();
-        if list.is_empty() {
-            (Vec::new(), 0)
+        let (found, dropped) = if list.is_empty() {
+            (Vec::new(), Vec::new())
         } else {
             let raw: RawMerge = ai::ask(app.clone(), &MERGING, String::new(), ai, call, json!({ "items": list })).await?;
             merge(raw, &items)
-        }
+        };
+        (found, dropped.len(), Some(dropped))
     };
     if found.is_empty() && lost > 0 {
         return Err(format!("{}가 원문 위치가 있는 정리를 주지 않았습니다.", ai.label()).into());
     }
     let step = &mut digest.steps[n];
-    (step.found, step.lost, step.ai) = (Some(found), lost, Some(ai));
+    (step.found, step.lost, step.dropped, step.ai) = (Some(found), lost, dropped, Some(ai));
     store::save(&store::kept_file(&app, DIGESTS, &topic, &digest.id)?, &digest)?;
     Ok(digest)
 }
@@ -227,24 +244,27 @@ fn settle(items: Vec<Found>, sent: &[Passage], first: usize) -> (Vec<Found>, usi
 }
 
 /// 갈래와 근거는 AI의 답이 아니라 합친 항목의 것을 쓴다. 갈래가 다른 항목을 합쳤으면 첫 항목과 같은 것만 받아들인다.
-fn merge(raw: RawMerge, items: &[&Found]) -> (Vec<Found>, usize) {
+/// items는 앞 단계의 번호, 그 단계에서의 차례, 항목이다.
+fn merge(raw: RawMerge, items: &[(usize, usize, &Found)]) -> (Vec<Found>, Vec<Dropped>) {
+    let old = |n: usize| items[n].2.outdated || raw.outdated.contains(&(n as i64 + 1));
     let mut used = vec![false; items.len()];
     let mut kept = Vec::new();
     for Merged { text, from } in raw.items {
         let text = tidy(&text, 200);
         let from: Vec<usize> = evidence::known(&from, items.len()).into_iter().map(|n| n as usize - 1).collect();
-        let from: Vec<usize> = from.iter().copied().filter(|&n| !used[n] && items[n].sort == items[from[0]].sort).collect();
+        let from: Vec<usize> = from.iter().copied().filter(|&n| !used[n] && items[n].2.sort == items[from[0]].2.sort).collect();
         if text.is_empty() || from.is_empty() || kept.len() == MOST {
             continue;
         }
-        let mut basis: Vec<i64> = from.iter().flat_map(|&n| items[n].basis.clone()).collect();
+        let mut basis: Vec<i64> = from.iter().flat_map(|&n| items[n].2.basis.clone()).collect();
         basis.sort_unstable();
         basis.dedup();
-        let old = |n: &usize| items[*n].outdated || raw.outdated.contains(&(*n as i64 + 1));
-        kept.push(Found { sort: items[from[0]].sort, text, basis, outdated: from.iter().all(old) });
+        kept.push(Found { sort: items[from[0]].2.sort, text, basis, outdated: from.iter().all(|&n| old(n)) });
         from.into_iter().for_each(|n| used[n] = true);
     }
-    (kept, used.iter().filter(|used| !**used).count())
+    let left = (0..items.len()).filter(|&n| !used[n]);
+    let dropped = left.map(|n| Dropped { step: items[n].0, item: items[n].1, outdated: old(n) }).collect();
+    (kept, dropped)
 }
 
 #[derive(Deserialize)]
@@ -253,7 +273,7 @@ struct RawIdeas {
 }
 
 /// 끝난 정리의 남은 질문 하나와 사람이 적은 답에서 아이디어를 받는다. 보관하지 않는다.
-/// question은 마지막 단계의 found에서 몇 번째인지다. 지금 주제에서 이어 가면 title과 board가 있다.
+/// 질문은 steps[step].found[question]이다. 통합에서 빠진 질문도 고를 수 있어 단계까지 받는다. 지금 주제에서 이어 가면 title과 board가 있다.
 #[tauri::command]
 pub async fn imagine(
     app: AppHandle,
@@ -261,6 +281,7 @@ pub async fn imagine(
     call: u64,
     topic: String,
     id: String,
+    step: usize,
     question: usize,
     answer: String,
     title: Option<String>,
@@ -269,7 +290,7 @@ pub async fn imagine(
     let digest: Option<Digest> = store::load_kept(&store::kept_file(&app, DIGESTS, &topic, &id)?)?;
     let digest = digest.ok_or_else(|| "정리한 것이 없습니다.".to_string())?;
     let found = digest.steps.last().and_then(|step| step.found.as_ref()).ok_or_else(|| "정리가 아직 끝나지 않았습니다.".to_string())?;
-    let asked = found.get(question).ok_or_else(|| "고른 질문을 찾지 못했습니다.".to_string())?;
+    let asked = digest.steps.get(step).and_then(|step| step.found.as_ref()?.get(question)).ok_or_else(|| "고른 질문을 찾지 못했습니다.".to_string())?;
     // 정리한 항목은 고른 발화 전체에서 나온 것이라, 모두 확인된 그대로일 때만 보낸다.
     check_allowed(&app, &topic, &id, ai, &digest.sent)?;
     let lines: Vec<Passage> = asked.basis.iter().filter_map(|&n| digest.sent.get(n as usize - 1).cloned()).collect();

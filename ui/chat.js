@@ -114,12 +114,23 @@ function boardPanel() {
 
 /* ---------- 남은 질문에서 이어 가기 ---------- */
 const follows = new Map();  // 대화의 번호 -> 고른 질문과 적던 답, 받은 아이디어. 앱을 끌 때까지만 둔다
-const finalOf = d => d.steps[d.steps.length - 1].found;
+// 단계를 합칠 때 빠진 항목. 앞 버전의 정리에는 개수만 있으므로 합친 뒤에 같은 글로 남은 것만 뺀다.
+function droppedOf(d, { parts, found, lost, dropped }) {
+  if (dropped || !lost) return dropped || [];
+  return parts.flatMap(step => d.steps[step].found.map((f, item) => ({ step, item, outdated: f.outdated }))).filter(({ step, item }) => !found.some(f => f.text === d.steps[step].found[item].text));
+}
+// 고를 수 있는 질문. step과 item은 정리의 몇 번째 단계, 몇 번째 항목인지다.
+function asksOf(d) {
+  const last = d.steps.length - 1, merged = d.steps[last].found.map((f, item) => ({ step: last, item, outdated: f.outdated }));
+  const dropped = d.steps.flatMap(s => droppedOf(d, s)).map(ask => ({ ...ask, dropped: true }));
+  return [...merged, ...dropped].map(ask => ({ ...ask, key: `${ask.step}:${ask.item}`, found: d.steps[ask.step].found[ask.item] })).filter(ask => ask.found.sort === 'question');
+}
+const askedOf = (d, form) => asksOf(d).find(ask => ask.key === form.question);
 async function makeIdeas(d, form) {
-  const topic = cur, ai = conf.ai, call = nextCall(), here = form.to === 'here';
+  const topic = cur, ai = conf.ai, call = nextCall(), here = form.to === 'here', { step, item } = askedOf(d, form);
   const ideas = await work(`${ai}가 아이디어를 내는 중입니다`, false, () => {
     calls++; renderTalk();
-    return invoke('imagine', { ai, call, topic, id: d.id, question: form.question, answer: form.answer.trim(), title: here ? talk.topic || state.title : null, board: here ? boardRequest().board : [] })
+    return invoke('imagine', { ai, call, topic, id: d.id, step, question: item, answer: form.answer.trim(), title: here ? talk.topic || state.title : null, board: here ? boardRequest().board : [] })
       .catch(e => { throw `${asFailure(e).text} 적은 답과 보드는 그대로입니다.`; });
   }, () => stopCall(call));
   if (!ideas) return;
@@ -128,7 +139,7 @@ async function makeIdeas(d, form) {
 }
 // 사람이 적은 답만 보드에 넣는다. AI의 아이디어는 넣지 않는다.
 async function addAnswer(d, form) {
-  const lines = form.answer.split(/\r?\n/).map(s => s.trim()).filter(Boolean), { text } = finalOf(d)[form.question], before = cur;
+  const lines = form.answer.split(/\r?\n/).map(s => s.trim()).filter(Boolean), { text } = askedOf(d, form).found, before = cur;
   if (form.to === 'new') {
     await newTopic(); if (cur === before) return;
     openSheet(false); state.title = text.length > 40 ? text.slice(0, 40) + '…' : text;
@@ -138,22 +149,34 @@ async function addAnswer(d, form) {
   say(form.to === 'new' ? '남은 질문으로 새 주제를 만들고 답을 보드에 넣었습니다' : `답을 보드의 「${LOOSE_GROUP}」에 넣었습니다`, 6000);
 }
 function followEls(d) {
-  const asks = finalOf(d).map((f, n) => [f, n]).filter(([f]) => f.sort === 'question' && !f.outdated), title = make('h3', 'part', '남은 질문에서 이어 가기');
+  const asks = asksOf(d), open = asks.filter(ask => !ask.outdated && !ask.dropped), title = make('h3', 'part', '남은 질문에서 이어 가기');
   if (!asks.length) return [title, make('p', '', '남은 질문이 없습니다.')];
   if (!isSure(d)) { const row = make('div', 'row'); row.append(make('p', '', `이 대화를 ${conf.ai}로 보내도 되는지 확인하지 않았습니다.`), button('btn', '보낼 내용 확인', () => go({ name: 'plan', plan: d }))); return [title, row]; }
-  if (!follows.has(d.id)) follows.set(d.id, { to: 'new', question: asks[0][1], answer: '', ideas: [] });
-  const form = follows.get(d.id), ai = conf.ai, tos = make('div', 'picks'), questions = make('div', 'picks'), text = make('textarea', 'find answer'), row = make('div', 'row');
-  const radio = (group, key, value, label) => { const el = make('label', 'pick'), box = make('input'); Object.assign(box, { type: 'radio', name: group, checked: form[key] === value }); box.onchange = () => { form[key] = value; }; el.append(box, make('span', '', label)); return el; };
-  questions.append(...asks.map(([f, n]) => radio('followAsk', 'question', n, f.text)));
+  if (!follows.has(d.id)) follows.set(d.id, { to: 'new', question: open.length ? open[0].key : null, answer: '', ideas: [], folds: { dropped: {}, outdated: {} } });
+  const form = follows.get(d.id), ai = conf.ai, tos = make('div', 'picks'), questions = make('div', 'picks'), text = make('textarea', 'find answer'), chosen = make('p'), row = make('div', 'row');
+  const radio = (group, key, value, label) => { const el = make('label', 'pick'), box = make('input'); Object.assign(box, { type: 'radio', name: group, checked: form[key] === value }); box.onchange = () => { form[key] = value; fill(); }; el.append(box, make('span', '', label)); return el; };
+  questions.append(...open.map(ask => radio('followAsk', 'question', ask.key, ask.found.text)));
+  const folded = (key, name, list, note) => {
+    if (!list.length) return [];
+    const body = make('div'), picks = make('div', 'picks');
+    picks.append(...list.map(ask => { const el = radio('followAsk', 'question', ask.key, ask.found.text); el.lastChild.append(make('small', '', placesOf(d, ask.found).join(' / '))); return el; }));
+    body.append(...(note ? [make('p', '', note)] : []), picks);
+    return [fold('basis', form.folds[key], `${name} ${list.length}개`, body)];
+  };
+  const unsure = d.steps.some(s => s.parts.length && s.lost && !s.dropped);
+  const folds = [
+    ...folded('dropped', '통합하면서 빠진 질문', asks.filter(ask => ask.dropped && !ask.outdated), unsure && '앞 버전에서 정리한 것이라 위의 질문에 이미 합쳐진 것이 섞여 있을 수 있습니다.'),
+    ...folded('outdated', '답이 나온 것으로 보이는 질문', asks.filter(ask => ask.outdated), 'AI의 판단이라 틀릴 수 있습니다. 아직 답이 없으면 골라서 이어 가세요.'),
+  ];
   tos.append(radio('followTo', 'to', 'new', '새 주제에서'), radio('followTo', 'to', 'here', `지금 주제 「${state.title}」에서. 주제의 이름과 보드의 글도 함께 보냅니다`));
   Object.assign(text, { value: form.answer, placeholder: '고른 질문에 떠오르는 대로 답해 보세요', maxLength: 2000 }); text.setAttribute('aria-label', '고른 질문의 답');
   const run = button('btn main', '아이디어 내기', () => makeIdeas(d, form)), put = button('btn', '내 답을 보드에 추가', () => addAnswer(d, form));
-  const fill = () => { form.answer = text.value; run.disabled = put.disabled = !text.value.trim(); };
+  const fill = () => { form.answer = text.value; const ask = askedOf(d, form); chosen.textContent = ask ? `고른 질문: ${ask.found.text}` : '이어 갈 질문을 골라 주세요.'; run.disabled = put.disabled = !ask || !text.value.trim(); };
   text.oninput = fill; fill(); row.append(run, put);
   const ideas = make('div', 'pieces');
   ideas.append(...form.ideas.map(idea => { const el = make('article', 'piece'), acts = make('div', 'acts'); acts.append(button('text', '내 답으로 가져오기', () => { text.value = [text.value.trim(), idea].filter(Boolean).join('\n'); fill(); text.focus(); })); el.append(make('p', 'body', idea), acts); return el; }));
   return [
-    title, questions, tos, text,
+    title, ...(open.length ? [questions] : []), ...folds, tos, chosen, text,
     make('p', '', `「아이디어 내기」를 누르면 고른 질문과 원문, 위의 정리, 적은 답이 ${ai}를 거쳐 ${SENT[ai]} 전송되고 AI를 1번 부릅니다. 보드에는 직접 적은 답만, 단추를 누를 때만 넣습니다.`), row,
     ...(form.ideas.length ? [make('h3', 'part ideas', `${ai}의 아이디어 후보`), ideas] : []),
   ];

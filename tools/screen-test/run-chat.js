@@ -20,7 +20,7 @@ const SHORT = {
 };
 const LONG = {
   head: { file: 'conversations.json', at: 2, service: 'ChatGPT', title: '동네 축제 준비', time: noon(3, 10) }, notes: [],
-  pieces: spoken(Array.from({ length: 30 }, (_, n) => n % 2 ? ['ai', `${n + 1}번째 제안: 천막을 ${n + 1}개 놓기`] : ['me', n === 28 ? '축제는 하루만 하기로 정했어.' : n === 8 ? '비가 오면 어떻게 할지 모르겠어.' : `${n + 1}번째 생각: 이웃이 함께 준비하면 좋겠어`])),
+  pieces: spoken(Array.from({ length: 30 }, (_, n) => n % 2 ? ['ai', `${n + 1}번째 제안: 천막을 ${n + 1}개 놓기`] : ['me', n === 28 ? '축제는 하루만 하기로 정했어.' : [8, 10, 16, 26].includes(n) ? `${n + 1}번째 고민은 아직 모르겠어.` : `${n + 1}번째 생각: 이웃이 함께 준비하면 좋겠어`])),
 };
 const UNDATED = { head: { file: 'conversations.json', at: 0, service: 'ChatGPT', title: '날짜 없는 대화', time: null }, notes: [], pieces: spoken([['me', '짧은 말']]) };
 const BUNDLE = { name: '내보낸 대화.zip', skipped: 1, chats: [UNDATED, SHORT, LONG] };
@@ -33,10 +33,11 @@ const digested = ({ lines }) => lines.map(({ id, speaker, place, text }) => {
   const mine = speaker === '나', sort = speaker === 'AI' ? 'suggestion' : mine && text.includes('정했어') ? 'decision' : text.includes('모르겠어') ? 'question' : 'idea';
   return { sort, text: sort === 'question' ? askOf(place) : `정리: ${text}`, basis: [id] };
 });
-// 갈래마다 하나로 합치고, 마지막 제안 하나는 빠뜨린다.
-const merged = ({ items }) => ({ outdated: [], items: ['idea', 'decision', 'suggestion', 'question'].map(sort => {
-  const same = items.filter(i => i.sort === sort); return { text: same[0].text, from: same.slice(0, sort === 'suggestion' ? -1 : undefined).map(i => i.id) };
-}) });
+// 갈래마다 하나로 합치고, 마지막 제안 하나는 빠뜨린다. 질문 네 개는 앞의 둘을 합치고, 셋째는 답이 나온 것으로 표시하고, 넷째는 빠뜨린다.
+const merged = ({ items }) => {
+  const of = sort => items.filter(i => i.sort === sort), join = (...same) => ({ text: same[0].text, from: same.map(i => i.id) }), [first, second, answered] = of('question');
+  return { outdated: [answered.id], items: [join(...of('idea')), join(...of('decision')), join(...of('suggestion').slice(0, -1)), join(first, second), join(answered)] };
+};
 const talked = n => ({ to_existing: [], new_groups: [{ name: '답', notes: [`답에서 뽑은 글 ${n}`] }], reflect: '', question: `다음 질문 ${n}은 무엇인가요?`, hints: [], others: [] });
 const newAnswers = () => ({ talk: [1, 2, 3, 4].map(talked), make: [], digest: digested, merge: merged, imagine: () => IDEAS });
 
@@ -227,12 +228,22 @@ async function flow() {
     const tries = calls('run_digest').slice(first), merge = tries.at(-1).toAi;
     equal('끝난 조각은 다시 보내지 않고 남은 것부터 보냄', tries.map(e => e.toAi.lines ? `${e.toAi.lines[0].place} ~ ${e.toAi.lines.at(-1).place}` : '통합'), ['발화 1 ~ 발화 12', '발화 13 ~ 발화 24', '발화 13 ~ 발화 24', '발화 25 ~ 발화 30', '발화 25 ~ 발화 30', '통합']);
     equal('통합은 모든 조각의 정리를 받음', merge.items.length, 30); check('통합할 때도 AI의 말은 제안임', merge.items.filter(i => i.text.includes('번째 제안')).every(i => i.sort === 'suggestion'));
-    const all = await sheet.innerText(); check('다 끝나면 미완성 표시가 사라짐', !all.includes('아직 완성된 정리가 아닙니다')); check('합치며 빠진 것을 알림', all.includes('합치면서 빠진 항목이 1개'), all.slice(0, 900)); check('조각별 정리도 볼 수 있음', all.includes('조각 1의 정리')); await shot('6-완성');
+    const all = await sheet.innerText(); check('다 끝나면 미완성 표시가 사라짐', !all.includes('아직 완성된 정리가 아닙니다')); check('합치며 빠진 것을 알림', all.includes('합치면서 빠진 항목이 2개'), all.slice(0, 900)); check('조각별 정리도 볼 수 있음', all.includes('조각 1의 정리')); await shot('6-완성');
+
+    const radios = within => within.locator('input[name=followAsk]').evaluateAll(els => els.map(el => el.nextSibling.firstChild.textContent)), folded = name => sheet.locator('details.basis').filter({ has: page.locator('summary', { hasText: name }) });
+    const lost = folded('통합하면서 빠진 질문'), answered = folded('답이 나온 것으로 보이는 질문');
+    equal('통합된 질문이 먼저 보이고, 이미 합쳐진 질문은 다시 보이지 않음', await radios(sheet), ['발화 9', '발화 27', '발화 17'].map(askOf)); equal('빠진 질문을 나눠 보임', await radios(lost), [askOf('발화 27')]); equal('답이 나온 것으로 보이는 질문을 나눠 보임', await radios(answered), [askOf('발화 17')]);
+    equal('두 가지 모두 접혀 있음', [await lost.evaluate(el => el.open), await answered.evaluate(el => el.open)], [false, false]);
+    for (const [box, place] of [[lost, '발화 27'], [answered, '발화 17']]) {
+      const n = calls('imagine').length; await box.locator('summary').click(); await box.getByRole('radio').check(); await says('고른 질문을 알림', `고른 질문: ${askOf(place)}`);
+      await sheet.getByLabel('고른 질문의 답').fill(ANSWER); await shot(`6-${place}`); await press('아이디어 내기'); await until('아이디어', () => calls('imagine').length === n + 1 && last('imagine').reply);
+      const { toAi } = last('imagine'); equal(`${place}의 질문과 원문을 보냄`, [toAi.question, toAi.lines.map(l => l.place)], [askOf(place), [place]]); await sheet.locator('.ideas').waitFor();
+    }
   });
 
   await run('7 스킨과 좁은 창', async () => {
     // 일부만 끝난 정리의 면도 보도록 긴 대화의 통합만 하지 않은 것으로 되돌린다.
-    const long = standin.kept('digests', HOME).find(d => d.steps.length > 1); Object.assign(long.steps.at(-1), { found: null, lost: 0, ai: null }); standin.put(`digests/${HOME}/${long.id}`, long); await setAi('Claude Code'); await reopen();
+    const long = standin.kept('digests', HOME).find(d => d.steps.length > 1); Object.assign(long.steps.at(-1), { found: null, lost: 0, dropped: null, ai: null }); standin.put(`digests/${HOME}/${long.id}`, long); await setAi('Claude Code'); await reopen();
     const panels = {
       가져오기: toChats, 목록: openBundle,
       발화: async () => { await toChats(); await press('발화 고르기', chatRow(SENT_NAME)); await title('발화 고르기'); },

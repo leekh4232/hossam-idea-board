@@ -56,7 +56,8 @@ const KIND = one('prompt', 'doc', 'slides');
 const Draft = struct({ id: text, kind: KIND, title: text, made_at: u64, ai: AI, text, sent: list(Passage), groups: list(text), board: text });
 const Head = struct({ file: text, at: u64, service: one('ChatGPT', 'Claude'), title: text, time: option(u64) });
 const Found = struct({ sort: one('idea', 'decision', 'suggestion', 'question'), text, basis: list(u64), outdated: or(yes, false) });
-const Step = struct({ first: u64, last: u64, parts: list(u64), found: option(list(Found)), lost: or(u64, 0), ai: option(AI) });
+const Dropped = struct({ step: u64, item: u64, outdated: yes });
+const Step = struct({ first: u64, last: u64, parts: list(u64), found: option(list(Found)), lost: or(u64, 0), dropped: option(list(Dropped)), ai: option(AI) });
 const Digest = struct({ id: text, made_at: u64, sent: list(Passage), steps: list(Step) });
 const any = v => v;
 // 견줄 Rust 구조체. --check에서 칸 이름이 같은지 본다.
@@ -236,17 +237,18 @@ const COMMANDS = {
       const items = await this.answer('digest', call, { lines: numbered(sent), part: { number: n + 1, of: digest.steps.filter(s => !s.parts.length).length } }, entry);
       step.found = items.map(i => ({ ...i, basis: i.basis.map(b => b + step.first - 1), outdated: false }));
     } else {
-      const items = step.parts.flatMap(p => digest.steps[p].found);
+      const from = step.parts.flatMap(p => digest.steps[p].found.map((_, item) => ({ step: p, item }))), items = from.map(at => digest.steps[at.step].found[at.item]);
       const { items: merged, outdated } = await this.answer('merge', call, { items: items.map((i, k) => ({ id: k + 1, sort: i.sort, text: i.text, places: i.basis.map(b => digest.sent[b - 1].place) })) }, entry);
-      step.found = merged.map(({ text: joined, from }) => ({ sort: items[from[0] - 1].sort, text: joined, basis: [...new Set(from.flatMap(k => items[k - 1].basis))].sort((a, b) => a - b), outdated: from.every(k => outdated.includes(k)) }));
-      step.lost = items.length - new Set(merged.flatMap(m => m.from)).size;
+      step.found = merged.map(({ text: joined, from: ids }) => ({ sort: items[ids[0] - 1].sort, text: joined, basis: [...new Set(ids.flatMap(k => items[k - 1].basis))].sort((a, b) => a - b), outdated: ids.every(k => outdated.includes(k)) }));
+      const used = new Set(merged.flatMap(m => m.from));
+      step.dropped = from.map((at, k) => ({ ...at, id: k + 1 })).filter(({ id }) => !used.has(id)).map(({ id, ...at }) => ({ ...at, outdated: outdated.includes(id) })); step.lost = step.dropped.length;
     }
     step.ai = ai; this.put(this.file('digests', topic, digest.id), digest);
     return digest;
   }),
-  imagine: command({ ai: AI, call: u64, topic: text, id: text, question: u64, answer: text, title: option(text), board: any }, async function ({ ai, call, topic, id, question, answer, title, board }, entry) {
+  imagine: command({ ai: AI, call: u64, topic: text, id: text, step: u64, question: u64, answer: text, title: option(text), board: any }, async function ({ ai, call, topic, id, step, question, answer, title, board }, entry) {
     const digest = this.get(this.file('digests', topic, id)) || failure('정리한 것이 없습니다.');
-    const found = digest.steps.at(-1).found || failure('정리가 아직 끝나지 않았습니다.'), asked = found[question] || failure('고른 질문을 찾지 못했습니다.');
+    const found = digest.steps.at(-1).found || failure('정리가 아직 끝나지 않았습니다.'), asked = digest.steps[step]?.found?.[question] || failure('고른 질문을 찾지 못했습니다.');
     this.checkAllowed(topic, id, ai, digest.sent);
     return this.answer('imagine', call, { question: asked.text, answer, lines: numbered(asked.basis.map(n => digest.sent[n - 1])), context: found.map(({ sort, text: said }) => ({ sort, text: said })), topic: title, board }, entry);
   }),

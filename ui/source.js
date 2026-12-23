@@ -8,10 +8,10 @@ const EDIT_MAX = 4000;  // 발췌 하나가 한 번에 보낼 양(ai.rs의 TALK_
 const PIECE_KIND = { text: '', note: '설명', code: '코드', output: '출력' };
 const FORMATS = 'MD, TXT, ipynb, PDF, docx';
 let sources = [];
-// 지금 보는 면. name: list, paste, detail(발췌 고르기), diff(갱신한 것과 견주기), send(보낼 내용 확인)
+// 지금 보는 면. name: list, paste, detail(발췌 고르기), diff(갱신한 것과 견주기), send(보낼 내용 확인). make.js의 make(만들기), draft(편집본)
 let panel = { name: 'list' };
 // 자료를 읽거나 저장하는 동안의 안내. 그만두면 번호가 바뀌어 늦게 온 결과를 버린다.
-let working = '', workRun = 0;
+let working = '', workRun = 0, workStop = null;
 let sourceError = null;  // { text, paste } paste가 true면 직접 붙여 넣는 길을 함께 보인다
 
 const shownPiece = p => p.edit || p;
@@ -26,9 +26,13 @@ const isDirty = () => panel.name === 'detail' && (panel.dirty || !!openEditor())
 const dayTime = millis => `${dayOf(millis)} ${new Date(millis).toLocaleTimeString('ko', { hour: 'numeric', minute: '2-digit' })}`;
 
 /* ---------- 열고 닫기 ---------- */
+const isMaking = () => panel.name === 'make' || panel.name === 'draft';
+function showOpened() {
+  $('srcOpen').setAttribute('aria-expanded', !sheet.hidden && !isMaking()); $('makeOpen').setAttribute('aria-expanded', !sheet.hidden && isMaking());
+}
 function openSheet(on) {
   if (on) closePops();
-  sheet.hidden = !on; $('srcOpen').setAttribute('aria-expanded', on);
+  sheet.hidden = !on; showOpened();
   if (!on) return focusInput();
   if (!holdEditor()) { renderSheet(); sheet.focus(); }
 }
@@ -49,26 +53,31 @@ const toList = () => go({ name: 'list' });
 
 async function showSources() {
   const topic = cur;
-  workRun++; working = ''; sources = []; panel = { name: 'list' }; sourceError = null; renderSheet();
+  stopWork(); sources = []; resetMaking(); panel = { name: 'list' }; sourceError = null; renderSheet();
   try {
     const list = await invoke('list_sources', { topic });
     if (cur !== topic) return;
-    sources = list.sources;
+    sources = list.items;
     if (list.problems.length) say(list.problems.join(' '), 15000);
   } catch (e) { if (cur === topic) say(`자료를 읽지 못했습니다. ${e}`, 15000); }
   renderSheet();
 }
-// 한 번에 하나만 한다. 그만뒀거나 주제를 옮겼으면 undefined, 실패했으면 까닭을 보이고 undefined다.
-async function work(text, paste, run) {
+function stopWork() {
+  workRun++; working = '';
+  if (workStop) workStop();
+  workStop = null;
+}
+// 한 번에 하나만 한다. stop은 그만둘 때 부른다. 그만뒀거나 주제를 옮겼으면 undefined, 실패했으면 까닭을 보이고 undefined다.
+async function work(text, paste, run, stop = null) {
   if (working) return undefined;
   const mine = ++workRun;
-  working = text; sourceError = null; renderSheet();
+  working = text; workStop = stop; sourceError = null; renderSheet();
   let result, error = null;
   try { result = await run(); } catch (e) { error = { text: String(e), paste }; }
   if (mine !== workRun) return undefined;
-  working = ''; sourceError = error; renderSheet();
+  working = ''; workStop = null; sourceError = error; renderSheet();
   // 긴 발췌를 내려 보던 중이면 위의 까닭이 보이지 않는다.
-  if (error && panel.name !== 'list') say(error.text, 8000);
+  if (error && (sheet.hidden || panel.name !== 'list')) say(error.text, 8000);
   return error ? undefined : result;
 }
 
@@ -79,12 +88,12 @@ async function addSource(text, command, args) {
   return source;
 }
 const openDetail = source => go({ name: 'detail', source: structuredClone(source), dirty: false, find: '', only: false, limit: PIECES_SHOWN });
+// 아무것도 적지 않은 새 주제는 파일이 없어, 다시 켜면 자료나 편집본을 찾아갈 수 없다.
+function topicKept() { lastSaved = ''; return saved(); }
 async function keep(source) {
   const topic = cur;
   const kept = await work('보관하는 중', false, async () => {
-    // 아무것도 적지 않은 새 주제는 파일이 없어, 다시 켜면 자료를 찾아갈 수 없다.
-    lastSaved = '';
-    if (!await saved()) throw '주제를 저장하지 못해 자료도 보관하지 않았습니다.';
+    if (!await topicKept()) throw '주제를 저장하지 못해 자료도 보관하지 않았습니다.';
     return invoke('save_source', { topic, source });
   });
   if (!kept) return null;
@@ -119,7 +128,9 @@ async function removeSource(source) {
 async function useSources(ai, seen) {
   const topic = cur, allowed = await work('확인한 내용을 적는 중', false, () => invoke('allow_sources', { topic, ai, seen }));
   if (!allowed) return;
-  sources = allowed; toList(); openSheet(false);
+  sources = allowed;
+  if (panel.back === 'make') return toMaking();
+  toList(); openSheet(false);
   if (talk.status === 'idle') { talk.sourceFirst = true; return say('대화를 시작하면 이 자료를 근거로 묻습니다'); }
   if (talk.status !== 'ask' || conf.ai !== ai) return say('다음에 AI를 부를 때부터 이 자료를 활용합니다');
   postpone(); talk.sourceFirst = true;
@@ -178,19 +189,22 @@ async function acceptChanges() {
 }
 
 /* ---------- 그리기 ---------- */
+// 면의 이름 -> [제목, 그리는 함수]
+const PANELS = { list: ['자료', listPanel], paste: ['글 붙여 넣기', pastePanel], detail: ['발췌 고르기', detailPanel], diff: ['원본에서 바뀐 곳', diffPanel], send: ['보낼 내용 확인', sendPanel] };
 function renderSheet() {
   const count = inUse().length;
   $('srcCount').hidden = !count; $('srcCount').textContent = count;
-  renderUsingSources();
+  renderUsingSources(); showOpened();
   if (sheet.hidden) return;
+  const [title, draw] = PANELS[panel.name];
   const head = make('header', 'sheet-h');
   const close = button('icon', '', () => openSheet(false)); close.innerHTML = X; close.title = '닫기'; close.setAttribute('aria-label', '닫기');
-  head.append(make('h2', '', { list: '자료', paste: '글 붙여 넣기', detail: '발췌 고르기', diff: '원본에서 바뀐 곳', send: '보낼 내용 확인' }[panel.name]), close);
-  const body = { list: listPanel, paste: pastePanel, detail: detailPanel, diff: diffPanel, send: sendPanel }[panel.name]();
+  head.append(make('h2', '', title), close);
+  const body = draw();
   const state = [];
   if (working) {
-    const row = make('div', 'row'), cancel = button('btn', '그만두기', () => { workRun++; working = ''; renderSheet(); });
-    row.append(make('p', '', working)); if (panel.name === 'list') row.append(cancel);
+    const row = make('div', 'row'), cancel = button('btn', '그만두기', () => { stopWork(); renderSheet(); });
+    row.append(make('p', '', working)); if (panel.name === 'list' || workStop) row.append(cancel);
     state.push(row);
   }
   if (sourceError) {
@@ -206,13 +220,14 @@ function renderUsingSources() {
   const open = (text, next) => button('', text, () => { openSheet(true); if (!isDirty()) next(); });
   el.hidden = !left && !used.length;
   if (used.length) el.replaceChildren('활용하는 자료', ...used.map(s => open(s.alias, toList))); else el.replaceChildren('자료');
-  if (left) el.append(open(`${conf.ai}로 보내기 전에 확인할 발췌 ${left}개`, toSend));
+  if (left) el.append(open(`${conf.ai}로 보내기 전에 확인할 발췌 ${left}개`, () => toSend()));
 }
 // 받을 회사가 바뀌면 확인도 다시 받아야 한다. 고치던 발췌는 다시 그리지 않는다.
 function renderAiInSources() {
-  if (['list', 'send'].includes(panel.name)) renderSheet(); else renderUsingSources();
+  if (['list', 'send', 'make'].includes(panel.name)) renderSheet(); else renderUsingSources();
 }
-const toSend = () => go({ name: 'send' });
+// back이 make면 확인만 하고 만들기로 돌아간다.
+const toSend = back => go({ name: 'send', back });
 function sendPanel() {
   const ai = conf.ai, used = inUse(), left = unconfirmed(), list = make('div', 'pieces'), foot = make('footer', 'sheet-f'), row = make('div', 'row');
   const seen = used.flatMap(s => pickedOf(s).map(p => ({ source: s.id, piece: p.id, name: s.alias, ...placeAndText(p) })));
@@ -224,11 +239,11 @@ function sendPanel() {
       return el;
     }));
   }
-  const use = button('btn main', '질문에 활용하기', () => useSources(ai, seen)); use.disabled = !seen.length;
-  row.append(use, button('btn', '목록으로', toList));
+  const fromMake = panel.back === 'make', use = button('btn main', fromMake ? '확인하고 만들기로' : '질문에 활용하기', () => useSources(ai, seen)); use.disabled = !seen.length;
+  row.append(use, fromMake ? button('btn', '확인하지 않고 돌아가기', toMaking) : button('btn', '목록으로', toList));
   foot.append(make('p', '', `발췌 ${seen.length}개, ${seen.reduce((sum, p) => sum + p.text.length, 0).toLocaleString()}자` + (left ? `. 확인 전 ${left}개` : '')), row);
   return [
-    make('p', '', `아래의 이름, 위치, 글이 ${ai}를 거쳐 ${SENT[ai]} 전송됩니다. 「질문에 활용하기」를 누르면 바로, 그 뒤로는 참조를 중단할 때까지 AI가 질문을 만들 때마다 보냅니다. 양이 많으면 이 가운데 주제와 최근 문답에 관련된 것만 골라 보내고, 질문마다 무엇을 보냈는지 보여 줍니다.`),
+    make('p', '', `아래의 이름, 위치, 글이 ${ai}를 거쳐 ${SENT[ai]} 전송됩니다. ` + (fromMake ? '「확인하고 만들기로」를 눌러도 바로 보내지 않지만, 그 뒤로는' : '「질문에 활용하기」를 누르면 바로, 그 뒤로는') + ` 참조를 중단할 때까지 AI가 질문을 만들 때마다 보내고, 만들기에서도 고를 수 있습니다. 질문에는 양이 많으면 이 가운데 주제와 최근 문답에 관련된 것만 골라 보내고, 질문마다 무엇을 보냈는지 보여 줍니다.`),
     make('p', '', '글이나 위치, 이름이 바뀌거나 발췌를 새로 고르면, 또는 다른 AI로 바꾸면 다시 확인받습니다.'),
     make('p', 'warn', MASK_NOTE), list, foot,
   ];
@@ -242,7 +257,7 @@ function listPanel() {
   form.onsubmit = e => { e.preventDefault(); if (address.value.trim()) addSource('페이지를 가져와 읽는 중', 'fetch_source', { address: address.value }); };
   const list = make('div', 'sources'); list.append(...sources.map(sourceEl));
   const left = unconfirmed(), send = make('div', 'row');
-  if (inUse().length) send.append(button('btn' + (left ? ' main' : ''), '보낼 내용 확인', toSend), make('p', '', left ? `${conf.ai}로 보내도 되는지 확인하지 않은 발췌가 ${left}개 있습니다.` : `고른 발췌를 모두 확인해 ${conf.ai}의 질문에 활용하고 있습니다.`));
+  if (inUse().length) send.append(button('btn' + (left ? ' main' : ''), '보낼 내용 확인', () => toSend()), make('p', '', left ? `${conf.ai}로 보내도 되는지 확인하지 않은 발췌가 ${left}개 있습니다.` : `고른 발췌를 모두 확인해 ${conf.ai}의 질문에 활용하고 있습니다.`));
   return [
     make('p', '', `이 주제에서 참고할 ${FORMATS} 파일이나 로그인 없이 볼 수 있는 웹페이지를 넣습니다. 앱이 이 컴퓨터에서 글만 뽑아 사본으로 보관하고, 원본은 읽기만 합니다. 보관만 해서는 AI로 보내지 않고, 「보낼 내용 확인」에서 「질문에 활용하기」를 누른 발췌만 보냅니다.`),
     row, form, send, sources.length ? list : make('p', '', '아직 넣은 자료가 없습니다.'),
@@ -380,4 +395,4 @@ function marked(a, b) {
   return [x, y].map(t => [t.slice(0, head).join(''), make('mark', '', t.slice(head, t.length - tail).join('')), t.slice(t.length - tail).join('')]);
 }
 
-$('srcOpen').onclick = () => openSheet(sheet.hidden);
+$('srcOpen').onclick = () => { const making = isMaking(); if (making) toList(); openSheet(making || sheet.hidden); };

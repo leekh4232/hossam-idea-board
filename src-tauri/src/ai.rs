@@ -1,6 +1,7 @@
 //! 이 컴퓨터의 Claude Code나 Codex를 한 번 불러 글을 묶거나 다음 질문을 받는다. 옵션의 근거는 tools/measure-ai/README.md에 있다.
 
 use crate::evidence::{self, Budget, Chosen, Passage};
+use crate::make::MAKING;
 use crate::source;
 use crate::store::{Ask, Choice};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -10,23 +11,23 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 
 /// AI에 맡기는 일 한 가지. 모델, 제한 시간, 지시문은 여기서만 바꾼다.
-struct Job {
-    prompt: &'static str,
-    schema: &'static str,
-    schema_file: &'static str,
+pub struct Job {
+    pub prompt: &'static str,
+    pub schema: &'static str,
+    pub schema_file: &'static str,
     /// Claude Code에만 넘긴다. Codex에는 이 자리가 없다.
-    system_prompt: &'static str,
-    claude_model: &'static str,
-    codex_model: &'static str,
-    timeout: Duration,
+    pub system_prompt: &'static str,
+    pub claude_model: &'static str,
+    pub codex_model: &'static str,
+    pub timeout: Duration,
 }
 
 const GROUPING: Job = Job {
@@ -72,8 +73,9 @@ static TALK_WITH_MATERIAL: LazyLock<Job> = LazyLock::new(|| {
     Job { schema: schema.to_string().leak(), schema_file: "talk-material-schema.json", ..TALK }
 });
 
-/// 이 번호까지의 호출은 멈춘다. 번호는 화면이 커지는 순서로 붙이므로, 멈추라는 말이 호출보다 먼저 닿아도 된다.
-static STOPPED: AtomicU64 = AtomicU64::new(0);
+/// 멈출 호출의 번호. 남겨 두므로 멈추라는 말이 호출보다 먼저 닿아도 된다. EVERY가 있으면 모두 멈춘다.
+static STOPPED: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+const EVERY: u64 = u64::MAX;
 static RUNNING: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -270,12 +272,12 @@ fn choose_material(passages: Vec<Passage>, request: &Value) -> Option<Chosen> {
 
 #[tauri::command]
 pub fn stop_ai(call: u64) {
-    STOPPED.fetch_max(call, Ordering::SeqCst);
+    STOPPED.lock().unwrap().push(call);
 }
 
 /// 앱을 끌 때 부른다. CLI는 따로 떼어 실행하므로 끝내지 않으면 앱이 꺼진 뒤에도 남는다.
 pub fn stop_all() {
-    stop_ai(u64::MAX);
+    stop_ai(EVERY);
     let started = Instant::now();
     while RUNNING.load(Ordering::SeqCst) > 0 && started.elapsed() < Duration::from_secs(1) {
         thread::sleep(Duration::from_millis(20));
@@ -284,7 +286,7 @@ pub fn stop_all() {
 
 /// 이 앱이나 측정 도구가 AI에 보낸 글이면 true다.
 pub fn is_own_prompt(text: &str) -> bool {
-    [GROUPING, TALK].iter().any(|job| {
+    [GROUPING, TALK, MAKING].iter().any(|job| {
         let first_line = job.prompt.lines().next().unwrap_or(job.prompt);
         text.trim_start().starts_with(first_line)
     })
@@ -343,7 +345,7 @@ fn tidy_talk(raw: RawTalkAnswer, answered: bool, asked: usize, material: Option<
 }
 
 impl Ai {
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Ai::Claude => "Claude Code",
             Ai::Codex => "Codex",
@@ -365,7 +367,7 @@ impl Ai {
     }
 }
 
-async fn ask<T: DeserializeOwned + Send + 'static>(
+pub async fn ask<T: DeserializeOwned + Send + 'static>(
     app: AppHandle,
     job: &'static Job,
     more: String,
@@ -582,7 +584,7 @@ fn wait(child: &mut Child, timeout: Duration, call: u64) -> Result<ExitStatus, R
         if let Some(status) = child.try_wait().map_err(RunError::Start)? {
             return Ok(status);
         }
-        let stopped = STOPPED.load(Ordering::SeqCst) >= call;
+        let stopped = STOPPED.lock().unwrap().iter().any(|&n| n == call || n == EVERY);
         if stopped || started.elapsed() > timeout {
             kill_tree(child);
             return Err(if stopped { RunError::Stopped } else { RunError::Timeout });

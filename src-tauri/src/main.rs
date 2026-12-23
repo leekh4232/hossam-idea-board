@@ -3,6 +3,7 @@
 mod ai;
 mod evidence;
 mod export;
+mod make;
 mod past;
 mod read;
 mod source;
@@ -44,6 +45,10 @@ fn main() {
             past::stop_past,
             export::pick_export,
             export::write_export,
+            make::make_draft,
+            make::list_drafts,
+            make::save_draft,
+            make::delete_draft,
             source::pick_source,
             source::fetch_source,
             source::paste_source,

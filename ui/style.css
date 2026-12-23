@@ -327,6 +327,16 @@ button:disabled{cursor:default;opacity:.5}
 .piece .acts{display:flex;gap:8px;margin:4px 0 0 -4px}
 .sheet-f{position:sticky;bottom:0;padding:10px 0 16px;border-top:1px solid var(--talk-line);background:var(--talk)}
 .sheet-f .row{margin-top:8px}
-[data-skin=mono] :is(.basis p,.basis ul,.source,.piece,.sheet p.warn,.sheet .icon){border-radius:0}
+.piece header .text{margin-left:auto}
+
+/* ---------- 만들기 ---------- */
+.sheet .part{margin-top:24px}
+.picks{display:grid;gap:4px;margin:8px -8px 0}
+.pick{display:flex;gap:10px;padding:7px 8px;border-radius:7px;font-size:14px;line-height:21px;cursor:pointer}
+.pick:hover{background:var(--talk-2)}
+.pick span{min-width:0;overflow-wrap:anywhere}
+.pick input{flex:none;width:16px;height:16px;margin:3px 0 0;accent-color:var(--talk-ink)}
+.sheet textarea.editor{height:min(56vh,620px)}
+[data-skin=mono] :is(.pick,.basis p,.basis ul,.source,.piece,.sheet p.warn,.sheet .icon){border-radius:0}
 
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important;animation:none!important}}

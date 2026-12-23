@@ -356,3 +356,63 @@ pub fn save(path: &Path, data: &impl Serialize) -> Result<(), String> {
     };
     write().map_err(|e| format!("{}: {e}", path.display()))
 }
+
+/* ---------- 주제마다 따로 두는 것(자료의 사본, 편집본) ---------- */
+
+#[derive(Serialize)]
+pub struct Kept<T> {
+    pub items: Vec<T>,
+    pub problems: Vec<String>,
+}
+
+pub fn kept_dir(app: &AppHandle, folder: &str, topic: &str) -> Result<PathBuf, String> {
+    if !is_id(topic) {
+        return Err(format!("주제 번호가 올바르지 않습니다. {topic}"));
+    }
+    Ok(data_file(app, folder)?.join(topic))
+}
+
+pub fn kept_file(app: &AppHandle, folder: &str, topic: &str, id: &str) -> Result<PathBuf, String> {
+    if !is_id(id) {
+        return Err(format!("보관한 파일의 번호가 올바르지 않습니다. {id}"));
+    }
+    Ok(kept_dir(app, folder, topic)?.join(format!("{id}.json")))
+}
+
+pub fn load_kept<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, String> {
+    let Loaded { data, kept } = load(path)?;
+    match kept {
+        Some(kept) => Err(format!("보관한 파일 하나를 읽을 수 없어 따로 보존했습니다. {kept}")),
+        None => Ok(data),
+    }
+}
+
+/// 번호의 차례로 돌려준다. 번호는 만든 시각으로 시작하므로 넣은 차례가 된다.
+pub fn list_kept<T: DeserializeOwned>(dir: &Path) -> Result<Kept<T>, String> {
+    let mut list = Kept { items: Vec::new(), problems: Vec::new() };
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(list),
+        Err(e) => return Err(format!("{}: {e}", dir.display())),
+    };
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    paths.sort();
+    for path in paths {
+        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+        if !name.strip_suffix(".json").is_some_and(is_id) {
+            continue;
+        }
+        match load_kept(&path) {
+            Ok(item) => list.items.extend(item),
+            Err(problem) => list.problems.push(problem),
+        }
+    }
+    Ok(list)
+}
+
+pub fn remove_kept(path: &Path) -> Result<(), String> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != ErrorKind::NotFound => Err(format!("{}: {e}", path.display())),
+        _ => Ok(()),
+    }
+}

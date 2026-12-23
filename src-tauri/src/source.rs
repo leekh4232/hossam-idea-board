@@ -8,7 +8,7 @@ use crate::ai::Ai;
 use crate::evidence::Passage;
 use crate::past::hide_secrets;
 use crate::read::{self, Kind, Reading};
-use crate::store::{self, Loaded};
+use crate::store::{self, Kept};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -88,12 +88,6 @@ pub struct Source {
     pieces: Vec<Excerpt>,
 }
 
-#[derive(Serialize)]
-pub struct SourceList {
-    sources: Vec<Source>,
-    problems: Vec<String>,
-}
-
 /// 읽었지만 아직 보관하지 않은 자료의 원본.
 #[derive(Default)]
 pub struct Fresh(Mutex<HashMap<String, Origin>>);
@@ -140,34 +134,15 @@ pub async fn paste_source(fresh: State<'_, Fresh>, name: String, text: String) -
 pub async fn reread_source(app: AppHandle, topic: String, id: String) -> Result<Reading, String> {
     let path = source_file(&app, &topic, &id)?;
     apart(move || {
-        let origin = load(&path)?.ok_or("보관한 사본이 없습니다.")?.origin;
+        let origin = load(&path)?.origin;
         read_origin(&origin, None)
     })
     .await
 }
 
 #[tauri::command(async)]
-pub fn list_sources(app: AppHandle, topic: String) -> Result<SourceList, String> {
-    let mut list = SourceList { sources: Vec::new(), problems: Vec::new() };
-    let dir = source_dir(&app, &topic)?;
-    let entries = match fs::read_dir(&dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(list),
-        Err(e) => return Err(format!("{}: {e}", dir.display())),
-    };
-    for path in entries.flatten().map(|entry| entry.path()) {
-        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
-        if !name.strip_suffix(".json").is_some_and(store::is_id) {
-            continue;
-        }
-        match load(&path) {
-            Ok(source) => list.sources.extend(source),
-            Err(problem) => list.problems.push(problem),
-        }
-    }
-    // 번호는 만든 시각으로 시작하므로 넣은 차례가 된다.
-    list.sources.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(list)
+pub fn list_sources(app: AppHandle, topic: String) -> Result<Kept<Source>, String> {
+    store::list_kept(&store::kept_dir(&app, SOURCES, &topic)?)
 }
 
 /// 고친 글과 이름도 가린 뒤 저장하고, 저장한 그대로 돌려준다.
@@ -181,7 +156,7 @@ pub fn save_source(
 ) -> Result<Source, String> {
     let path = source_file(&app, &topic, &source.id)?;
     let new = fresh.0.lock().unwrap().get(&source.id).cloned();
-    let kept = if new.is_some() { None } else { Some(load(&path)?.ok_or("보관한 사본이 없습니다.")?) };
+    let kept = if new.is_some() { None } else { Some(load(&path)?) };
     source.alias = name_for(&source.alias);
     for edit in source.pieces.iter_mut().filter_map(|piece| piece.edit.as_mut()) {
         edit.place = hide_secrets(&edit.place);
@@ -213,7 +188,7 @@ pub struct Seen {
 /// 사람이 「질문에 활용하기」를 눌렀을 때만 부른다. 고친 뒤의 자료를 모두 돌려준다.
 #[tauri::command(async)]
 pub fn allow_sources(app: AppHandle, topic: String, ai: Ai, seen: Vec<Seen>) -> Result<Vec<Source>, String> {
-    let SourceList { mut sources, .. } = list_sources(app.clone(), topic.clone())?;
+    let Kept { items: mut sources, .. } = list_sources(app.clone(), topic.clone())?;
     let seen: HashMap<(&str, &str), &Seen> =
         seen.iter().map(|seen| ((seen.source.as_str(), seen.piece.as_str()), seen)).collect();
     let (mut matched, mut changed) = (0, Vec::new());
@@ -243,7 +218,7 @@ pub fn allow_sources(app: AppHandle, topic: String, ai: Ai, seen: Vec<Seen>) -> 
 
 /// 이 AI로 보내도 된다고 확인한 발췌. 부를 때마다 사본을 다시 읽어, 참조 중단과 삭제가 바로 듣는다.
 pub fn allowed(app: &AppHandle, topic: &str, ai: Ai) -> Result<Vec<Passage>, String> {
-    let SourceList { sources, problems } = list_sources(app.clone(), topic.to_string())?;
+    let Kept { items: sources, problems } = list_sources(app.clone(), topic.to_string())?;
     if !problems.is_empty() {
         return Err(problems.join(" "));
     }
@@ -260,11 +235,7 @@ pub fn allowed(app: &AppHandle, topic: &str, ai: Ai) -> Result<Vec<Passage>, Str
 /// 사본만 지운다. 원본, 대화, 보드는 그대로다.
 #[tauri::command(async)]
 pub fn delete_source(app: AppHandle, topic: String, id: String) -> Result<(), String> {
-    let path = source_file(&app, &topic, &id)?;
-    match fs::remove_file(&path) {
-        Err(e) if e.kind() != ErrorKind::NotFound => Err(format!("{}: {e}", path.display())),
-        _ => Ok(()),
-    }
+    store::remove_kept(&source_file(&app, &topic, &id)?)
 }
 
 /// 고친 발췌를 화면에 보이기 전에 가린다.
@@ -324,26 +295,12 @@ fn name_for(name: &str) -> String {
     crate::ai::tidy(&hide_secrets(name), MAX_NAME)
 }
 
-fn load(path: &Path) -> Result<Option<Source>, String> {
-    let Loaded { data, kept } = store::load(path)?;
-    match kept {
-        Some(kept) => Err(format!("자료 하나를 읽을 수 없어 따로 보존했습니다. {kept}")),
-        None => Ok(data),
-    }
-}
-
-fn source_dir(app: &AppHandle, topic: &str) -> Result<PathBuf, String> {
-    if !store::is_id(topic) {
-        return Err(format!("주제 번호가 올바르지 않습니다. {topic}"));
-    }
-    Ok(store::data_file(app, SOURCES)?.join(topic))
+fn load(path: &Path) -> Result<Source, String> {
+    store::load_kept(path)?.ok_or("보관한 사본이 없습니다.".into())
 }
 
 fn source_file(app: &AppHandle, topic: &str, id: &str) -> Result<PathBuf, String> {
-    if !store::is_id(id) {
-        return Err(format!("자료 번호가 올바르지 않습니다. {id}"));
-    }
-    Ok(source_dir(app, topic)?.join(format!("{id}.json")))
+    store::kept_file(app, SOURCES, topic, id)
 }
 
 fn now_millis() -> u64 {

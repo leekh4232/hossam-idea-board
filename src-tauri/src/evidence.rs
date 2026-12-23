@@ -3,12 +3,14 @@
 
 use crate::past::topic_terms;
 use crate::store::{Material, SentPiece};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::cmp::Reverse;
 
-/// 보낼 발췌 하나. 이름과 위치와 글이 사람이 확인한 그대로다.
+/// 보낼 글 하나. 이름과 위치와 글이 사람이 확인한 그대로다.
+#[derive(PartialEq, Serialize, Deserialize)]
 pub struct Passage {
-    /// 자료의 번호.
+    /// 자료의 번호. 만들기에서 보내는 보드의 글처럼 자료가 아니면 비어 있다.
     pub source: String,
     pub name: String,
     pub place: String,
@@ -19,6 +21,12 @@ pub struct Passage {
 pub struct Budget {
     pub chars: usize,
     pub pieces: usize,
+}
+
+impl Budget {
+    pub fn holds(&self, passages: &[Passage]) -> bool {
+        passages.len() <= self.pieces && passages.iter().map(size).sum::<usize>() <= self.chars
+    }
 }
 
 /// 이번에 보낼 발췌. 차례가 곧 AI에 알려 주는 번호(1부터)다.
@@ -36,8 +44,7 @@ pub fn choose(passages: Vec<Passage>, about: &[(&str, f64)], budget: &Budget) ->
         return None;
     }
     let sizes: Vec<usize> = passages.iter().map(size).collect();
-    let fits = kept <= budget.pieces && sizes.iter().sum::<usize>() <= budget.chars;
-    let mut picked: Vec<usize> = if fits { (0..kept).collect() } else { ranked(&passages, about) };
+    let mut picked: Vec<usize> = if budget.holds(&passages) { (0..kept).collect() } else { ranked(&passages, about) };
     let mut left = budget.chars;
     picked.retain(|&n| {
         let fits = sizes[n] <= left;
@@ -79,19 +86,29 @@ fn ranked(passages: &[Passage], about: &[(&str, f64)]) -> Vec<usize> {
     related
 }
 
+/// AI에 보내는 글의 목록. 번호는 1부터다.
+pub fn numbered(passages: &[Passage]) -> Value {
+    let list = passages.iter().enumerate().map(|(n, passage)| {
+        json!({ "id": n + 1, "name": passage.name, "place": passage.place, "text": passage.text })
+    });
+    list.collect()
+}
+
+/// AI가 근거로 든 번호 가운데 보낸 것만, 작은 것부터 한 번씩.
+pub fn known(numbers: &[i64], sent: usize) -> Vec<i64> {
+    (1..=sent as i64).filter(|n| numbers.contains(n)).collect()
+}
+
 impl Chosen {
     /// AI에 보낼 형식. 지시문은 material-prompt.md에 있다.
     pub fn put_into(&self, request: &mut Value) {
-        let numbered = self.passages.iter().enumerate();
-        let list = numbered.map(|(n, passage)| {
-            json!({ "id": n + 1, "name": passage.name, "place": passage.place, "text": passage.text })
-        });
-        request["materials"] = list.collect();
+        request["materials"] = numbered(&self.passages);
         request["materials_omitted"] = json!(self.kept - self.passages.len());
     }
 
     /// 보낸 발췌의 목록. 근거로 든 것에만 글을 남긴다. 보내지 않은 번호는 버린다.
     pub fn cite(&self, numbers: &[i64]) -> Material {
+        let numbers = known(numbers, self.passages.len());
         let numbered = self.passages.iter().zip(1i64..);
         let sent = numbered.map(|(passage, n)| SentPiece {
             source: passage.source.clone(),

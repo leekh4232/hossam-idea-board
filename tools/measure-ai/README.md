@@ -17,6 +17,7 @@ python3 tools/measure-ai/measure.py
 
 ## 파일
 
+- `../local_ai.py`: 두 CLI를 부르는 공통 코드. `measure-talk`도 함께 씀
 - `samples.json`: AI에 보내는 글 30개와 추가할 글 5개. 동네 책방을 여는 상황으로 새로 지은 글
 - `expected.json`: 사람이 기대하는 묶음. AI에 보내지 않으며, 값이 둘인 글은 애매한 글
 - `prompt.md`: 두 AI에 똑같이 보내는 지시문. 앱도 이 파일을 빌드할 때 넣음
@@ -55,6 +56,7 @@ python3 tools/measure-ai/measure.py
 
 ### Codex
 
+- `approval_policy="never"`: 승인을 묻지 않음. 2026-12-23의 첫 측정 뒤에 더한 옵션이며, 없을 때는 경고가 나옴
 - `CODEX_EXEC_SERVER_URL=none`: 파일과 명령을 다루는 실행 환경 제거. 공식 문서가 아니라 0.179.0 소스에서 확인한 값
 - `--disable shell_tool`, `--disable view_image`: 명령 실행과 그림 파일 읽기 도구 제거
 - `--ignore-user-config`, `--disable hooks`, `plugins`, `apps`: 사용자 설정, 훅, 플러그인, 연결 앱 끄기
@@ -64,5 +66,5 @@ python3 tools/measure-ai/measure.py
 **Codex는 `~/.codex/AGENTS.md`의 전역 지침을 함께 읽어 OpenAI로 보냄.** 0.179.0에는 구독 로그인을 유지한 채 이것만 끄는 옵션이 없음. Codex의 시간과 답이 이 파일의 길이와 내용에 영향을 받음
 
 - Codex에 남는 내장 도구: 파일 수정, 계획 작성, 격리된 자바스크립트 실행 등. 실행 환경이 없어 파일에는 닿지 못하는 구조
-- 이 도구의 실행 확인 전. 옵션 조합의 실제 동작은 첫 측정에서 확인 필요
+- 공통 코드를 `local_ai.py`로 옮긴 뒤 다시 실행하지 않음
 - macOS와 Linux 전용. 제한 시간을 넘긴 프로세스를 끝내는 방법이 윈도우와 다름

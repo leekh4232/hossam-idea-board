@@ -1,118 +1,22 @@
 """로컬 AI가 한국어 글을 묶는 품질과 시간을 잰다. 실행하면 AI를 최대 4번 실제로 호출한다."""
 
 import json
-import os
-import signal
-import subprocess
-import tempfile
-import time
+import sys
 from collections import Counter
 from datetime import datetime
 from itertools import combinations
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+from local_ai import call_ai, claude, codex  # noqa: E402
+
 SCHEMA_PATH = HERE / "schema.json"
 TIMEOUT_SECONDS = 120
-
-# API 키와 상위 세션의 설정이 섞이지 않도록 이 변수만 넘긴다. 로그인은 CLI가 HOME에서 스스로 찾는다.
-PASSED_ENV = ("HOME", "PATH", "USER", "LOGNAME", "SHELL", "LANG", "TMPDIR")
-
-CLAUDE_COMMAND = [
-    "claude", "-p",
-    "--model", "claude-haiku-5-5",
-    "--effort", "low",
-    "--safe-mode",
-    "--strict-mcp-config",
-    "--disable-slash-commands",
-    "--tools", "",
-    "--system-prompt", "너는 짧은 글을 주제별로 묶는 분류기다.",
-    "--no-session-persistence",
-    "--output-format", "json",
-    "--json-schema", json.dumps(json.loads(SCHEMA_PATH.read_text("utf-8"))),
-]
-# CLI 안에서 일어나는 재시도도 막아야 한 번의 호출 시간을 잴 수 있다.
-CLAUDE_ENV = {"CLAUDE_CODE_MAX_RETRIES": "0", "MAX_STRUCTURED_OUTPUT_RETRIES": "1"}
-
-CODEX_COMMAND = [
-    "codex", "exec",
-    "--model", "gpt-6-luna",
-    "-c", 'model_reasoning_effort="low"',
-    "--ignore-user-config",
-    "--ignore-rules",
-    "--ephemeral",
-    "--skip-git-repo-check",
-    "--sandbox", "read-only",
-    "--no-subagents",
-    "--disable", "shell_tool",
-    "--disable", "view_image",
-    "--disable", "image_generation",
-    "--disable", "hooks",
-    "--disable", "plugins",
-    "--disable", "apps",
-    "--disable", "unbounded_connection_retries",
-    "-c", 'web_search="disabled"',
-    "-c", "skills.include_instructions=false",
-    "-c", "include_environment_context=false",
-    "--json",
-    "--output-schema", str(SCHEMA_PATH),
-    "-",
-]
-# 읽기 전용 샌드박스는 파일 읽기를 막지 않는다. none이면 파일과 명령을 다룰 실행 환경 자체가 없다.
-CODEX_ENV = {"CODEX_EXEC_SERVER_URL": "none"}
-
-
-def parse_claude(stdout):
-    result = json.loads(stdout)
-    if result["is_error"] or "structured_output" not in result:
-        raise ValueError(f"정해진 형식의 답이 없음: {result.get('subtype')}")
-    return result["structured_output"]
-
-
-def parse_codex(stdout):
-    events = [json.loads(line) for line in stdout.splitlines() if line.strip()]
-    messages = [
-        event["item"]["text"]
-        for event in events
-        if event["type"] == "item.completed" and event["item"]["type"] == "agent_message"
-    ]
-    if not messages:
-        raise ValueError("답 메시지가 없음")
-    return json.loads(messages[-1])
-
-
 AIS = {
-    "claude": (CLAUDE_COMMAND, CLAUDE_ENV, parse_claude),
-    "codex": (CODEX_COMMAND, CODEX_ENV, parse_codex),
+    "claude": claude("claude-haiku-5-5", "너는 짧은 글을 주제별로 묶는 분류기다.", SCHEMA_PATH),
+    "codex": codex("gpt-6-luna", SCHEMA_PATH),
 }
-
-
-def call_ai(command, extra_env, parse, prompt):
-    env = {name: os.environ[name] for name in PASSED_ENV if name in os.environ} | extra_env
-    record = {"command": command, "prompt": prompt, "answer": None, "error": None}
-    with tempfile.TemporaryDirectory() as empty_dir:
-        started = time.perf_counter()
-        process = subprocess.Popen(
-            command, cwd=empty_dir, env=env, text=True, encoding="utf-8", start_new_session=True,
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        )
-        try:
-            stdout, stderr = process.communicate(prompt, timeout=TIMEOUT_SECONDS)
-        except subprocess.TimeoutExpired:
-            # CLI가 띄운 하위 프로세스까지 끝내야 출력 통로가 닫힌다.
-            os.killpg(process.pid, signal.SIGKILL)
-            stdout, stderr = process.communicate()
-            record["error"] = f"제한 시간 {TIMEOUT_SECONDS}초 초과"
-        record["seconds"] = round(time.perf_counter() - started, 2)
-    record |= {"exit_code": process.returncode, "stdout": stdout, "stderr": stderr}
-    if record["error"] is None and process.returncode != 0:
-        record["error"] = f"종료 코드 {process.returncode}"
-    if record["error"] is None:
-        try:
-            record["answer"] = parse(stdout)
-        except (ValueError, KeyError, TypeError) as error:
-            record["error"] = f"답을 읽지 못함: {error!r}"
-    return record
 
 
 def apply_answer(groups, new_items, answer):
@@ -181,7 +85,7 @@ def measure_step(ai, groups, new_items, expected):
     prompt = (HERE / "prompt.md").read_text("utf-8") + json.dumps(
         {"groups": groups, "new_items": new_items}, ensure_ascii=False
     )
-    record = call_ai(*AIS[ai], prompt)
+    record = call_ai(*AIS[ai], prompt, TIMEOUT_SECONDS)
     if record["answer"] is not None:
         new_ids = {item["id"] for item in new_items}
         record["groups"], record["checks"] = apply_answer(groups, new_items, record["answer"])

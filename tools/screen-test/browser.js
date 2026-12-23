@@ -79,7 +79,8 @@ async function blocked(roots) {
     if (root.scrollWidth > root.clientWidth + 1) found.push(`${root.id || root.className}: 옆으로 ${root.scrollWidth - root.clientWidth}px 넘침`);
     const top = root.scrollTop, middle = el => { const r = el.getBoundingClientRect(), box = root.getBoundingClientRect(); return r.top + r.height / 2 - box.top - box.height / 2; };
     for (const el of root.querySelectorAll('button,input,select,textarea,summary')) {
-      if (!el.getClientRects().length || getComputedStyle(el).visibility === 'hidden') continue;
+      // 접힌 details 안의 단추는 자리가 있어도 그려지지 않으므로 checkVisibility로 가린다.
+      if (!el.checkVisibility() || getComputedStyle(el).visibility === 'hidden') continue;
       if (root.scrollHeight > root.clientHeight) { const was = root.scrollTop; root.scrollTop += middle(el); if (root.scrollTop !== was) await drawn(); }
       const r = el.getBoundingClientRect(), name = el.getAttribute('aria-label') || el.textContent.trim() || el.type, hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
       if (r.left < 0 || r.right > innerWidth + .5 || r.top < 0 || r.bottom > innerHeight + .5) found.push(`「${name.slice(0, 30)}」 화면 밖 ${[r.left, r.top, r.right, r.bottom].map(Math.round)}`);

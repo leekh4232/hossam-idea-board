@@ -21,7 +21,7 @@ pub const DIGESTING: Job = Job {
     system_prompt: "너는 지난 대화에서 생각과 결정과 제안을 가려내는 정리자다.",
     claude_model: "claude-sonnet-5-6",
     codex_model: "gpt-6.2-sol",
-    timeout: Duration::from_secs(30),
+    timeout: Duration::from_secs(60),
 };
 pub const MERGING: Job = Job {
     prompt: include_str!("merge-prompt.md"),
@@ -34,6 +34,7 @@ pub const IMAGINING: Job = Job {
     schema: include_str!("idea-schema.json"),
     schema_file: "idea-schema.json",
     system_prompt: "너는 남은 질문에서 새 생각을 이어 가도록 돕는 사람이다.",
+    timeout: Duration::from_secs(30),
     ..DIGESTING
 };
 /// 한 번에 합칠 정리의 개수. 이보다 많으면 여러 번에 나눠 합치고, 그 횟수도 처음에 알린다.

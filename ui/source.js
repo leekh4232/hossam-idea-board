@@ -219,14 +219,14 @@ function renderSheet() {
   if (working) {
     const row = make('div', 'row'), cancel = button('btn', '그만두기', () => { stopWork(); renderSheet(); });
     row.append(make('p', '', working)); if (['list', 'chats', 'bundle'].includes(panel.name) || workStop) row.append(cancel);
-    state.push(row);
+    head.append(row);  // 아래로 내려 보던 중에도 보이게 붙어 있는 머리에 둔다
   }
   if (sourceError) {
     state.push(make('p', 'bad', sourceError.text));
     if (sourceError.paste) { const row = make('div', 'row'); row.append(button('btn', '글을 직접 붙여 넣기', () => go({ name: 'paste', chat: sourceError.paste === PASTE_CHAT }))); state.push(row); }
   }
   sheet.replaceChildren(head, ...state, ...body);
-  if (working) sheet.querySelectorAll('button:not(.icon), input, textarea, select').forEach(el => { if (!state.some(s => s.contains(el))) el.disabled = true; });
+  if (working) sheet.querySelectorAll('button:not(.icon), input, textarea, select').forEach(el => { if (!head.contains(el)) el.disabled = true; });
 }
 // 답 칸 위에 지금 AI로 보내는 자료를 보인다. 확인이 남은 발췌는 보내지 않으므로 따로 알린다.
 function renderUsingSources() {

@@ -296,7 +296,7 @@ button:disabled{cursor:default;opacity:.5}
 .sheet{position:absolute;right:0;top:56px;bottom:0;z-index:28;width:min(720px,100%);overflow:auto;padding:0 24px;background:var(--talk);color:var(--talk-ink);border-left:1px solid var(--talk-line);box-shadow:-18px 0 34px -20px rgba(0,0,0,.5);scrollbar-width:thin;scrollbar-color:var(--talk-line) transparent}
 .app .sheet:focus{outline:none}
 .app .sheet :focus-visible{outline-color:var(--talk-ink)}
-.sheet-h{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;padding:18px 0 8px;background:var(--talk)}
+.sheet-h{position:sticky;top:0;z-index:1;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:18px 0 8px;background:var(--talk)}
 .sheet h2{margin:0;font:700 21px/31px var(--f-title);letter-spacing:-.015em}
 .sheet h3{margin:0;font-size:15px;line-height:22px}
 .sheet p{margin:6px 0 0;font-size:14px;line-height:22px;color:var(--talk-sub)}
@@ -328,6 +328,7 @@ button:disabled{cursor:default;opacity:.5}
 .piece .acts{display:flex;gap:8px;margin:4px 0 0 -4px}
 .sheet-f{position:sticky;bottom:0;padding:10px 0 16px;border-top:1px solid var(--talk-line);background:var(--talk)}
 .sheet-f .row{margin-top:8px}
+.sheet-h .row{flex:1 0 100%}
 .piece header .text{margin-left:auto}
 
 /* ---------- 가져온 대화 ---------- */

@@ -122,7 +122,9 @@ async function makeIdeas(d, form) {
     return invoke('imagine', { ai, call, topic, id: d.id, question: form.question, answer: form.answer.trim(), title: here ? talk.topic || state.title : null, board: here ? boardRequest().board : [] })
       .catch(e => { throw `${asFailure(e).text} 적은 답과 보드는 그대로입니다.`; });
   }, () => stopCall(call));
-  if (ideas) { form.ideas = ideas; renderSheet(); }
+  if (!ideas) return;
+  form.ideas = ideas; renderSheet();
+  const title = sheet.querySelector('.ideas'); if (title) title.scrollIntoView({ block: 'center' });
 }
 // 사람이 적은 답만 보드에 넣는다. AI의 아이디어는 넣지 않는다.
 async function addAnswer(d, form) {
@@ -153,7 +155,7 @@ function followEls(d) {
   return [
     title, questions, tos, text,
     make('p', '', `「아이디어 내기」를 누르면 고른 질문과 원문, 위의 정리, 적은 답이 ${ai}를 거쳐 ${SENT[ai]} 전송되고 AI를 1번 부릅니다. 보드에는 직접 적은 답만, 단추를 누를 때만 넣습니다.`), row,
-    ...(form.ideas.length ? [make('h3', 'part', `${ai}의 아이디어 후보`), ideas] : []),
+    ...(form.ideas.length ? [make('h3', 'part ideas', `${ai}의 아이디어 후보`), ideas] : []),
   ];
 }
 
@@ -169,7 +171,7 @@ function planPanel() {
   foot.append(make('p', '', `발화 ${seen.length}개, ${seen.reduce((sum, p) => sum + p.text.length, 0).toLocaleString()}자. ` + (!left.length ? '정리는 이미 끝나 다시 부르지 않습니다.' : again ? calling : split ? `한 번에 보낼 수 있는 양(${CHAT_LIMIT})을 넘습니다. 범위를 줄이거나, ${plan.steps.filter(isPart).length}조각으로 나누어 정리할 수 있습니다. 나누면 ${calling}` : 'AI를 1번 부릅니다.')), row);
   return [
     make('p', '', `아래의 제목, 위치, 발화자, 글이 ${ai}를 거쳐 ${SENT[ai]} 전송됩니다. 단추를 누르기 전에는 보내지 않습니다.`),
-    make('p', '', '정리한 뒤 남은 질문으로 아이디어를 내면 누를 때마다 1번 더 부릅니다. 실패해도 저절로 다시 부르지 않습니다.'),
+    make('p', '', '정리한 뒤 남은 질문으로 아이디어를 내면 누를 때마다 1번 더 부릅니다. 정리는 한 번에 보통 10~25초 걸리고, 60초 안에 답이 없으면 스스로 멈춥니다. 실패해도 저절로 다시 부르지 않습니다.'),
     ...(old ? [make('p', 'warn', '이 대화에는 앞서 정리한 것이 있습니다. 새 정리의 첫 단계가 끝나면 앞의 정리는 사라집니다.')] : []),
     make('p', 'warn', MASK_NOTE), make('h3', 'part', source.alias), list, foot,
   ];

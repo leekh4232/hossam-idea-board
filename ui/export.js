@@ -23,7 +23,7 @@ function toMd() {
 }
 
 const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const HTML_STYLE = 'body{max-width:960px;margin:48px auto;padding:0 24px;font:16px/1.6 "Apple SD Gothic Neo","Malgun Gothic",sans-serif;color:#1e272b;word-break:keep-all;overflow-wrap:anywhere}main{columns:260px;column-gap:24px}section{break-inside:avoid;margin:0 0 24px;padding:16px 18px;background:#f3f1ea}h2{margin:0 0 8px;font-size:18px}ul{margin:0;padding-left:20px}h3{margin:24px 0 4px;font-size:16px}p{margin:0;white-space:pre-wrap}';
+const HTML_STYLE = 'body{max-width:960px;margin:48px auto;padding:0 24px;font:16px/1.6 "Apple SD Gothic Neo","Malgun Gothic",sans-serif;color:#1e272b;word-break:keep-all;overflow-wrap:anywhere}main{columns:260px;column-gap:24px;margin-bottom:40px}section{break-inside:avoid;margin:0 0 24px;padding:16px 18px;background:#f3f1ea}h2{margin:0 0 8px;font-size:18px}ul{margin:0;padding-left:20px}h3{margin:24px 0 4px;font-size:16px}p{margin:0;white-space:pre-wrap}';
 function toHtml() {
   const board = sections().map(({ name, items }) => `<section><h2>${esc(name)}</h2><ul>${items.map(i => `<li>${esc(i.text)}</li>`).join('')}</ul></section>`).join('\n');
   const turns = told().map(t => `<h3>${esc(t.ask.question)}</h3>\n<p>${esc(t.answer)}</p>`).join('\n');

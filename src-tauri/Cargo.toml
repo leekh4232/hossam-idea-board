@@ -9,13 +9,21 @@ license = "AGPL-3.0-only"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+ego-tree = "0.11"
+encoding_rs = "0.8"
 memchr = "2"
+pdf_oxide = { version = "0.3", default-features = false, features = ["legacy-crypto"] }
+quick-xml = "0.42"
 regex = "1"
 ruzstd = "0.9"
+scraper = { version = "0.29", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
+url = "2"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

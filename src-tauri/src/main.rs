@@ -3,9 +3,15 @@
 mod ai;
 mod export;
 mod past;
+mod read;
+mod source;
 mod store;
 
+#[global_allocator]
+static MEMORY: read::Capped = read::Capped;
+
 fn main() {
+    read::run_if_apart();
     let builder = tauri::Builder::default();
     // 창이 둘이면 서로의 보드 파일을 덮어쓴다. macOS는 Finder가 막아 준다.
     #[cfg(windows)]
@@ -21,6 +27,7 @@ fn main() {
     builder
         .plugin(tauri_plugin_dialog::init())
         .manage(export::Picked::default())
+        .manage(source::Fresh::default())
         .invoke_handler(tauri::generate_handler![
             store::move_old_board,
             store::list_topics,
@@ -36,6 +43,14 @@ fn main() {
             past::stop_past,
             export::pick_export,
             export::write_export,
+            source::pick_source,
+            source::fetch_source,
+            source::paste_source,
+            source::reread_source,
+            source::list_sources,
+            source::save_source,
+            source::delete_source,
+            source::hide_in,
         ])
         .build(tauri::generate_context!())
         .expect("앱을 시작하지 못함")

@@ -185,9 +185,9 @@ pub struct Settings {
 
 #[derive(Serialize)]
 pub struct Loaded<T> {
-    data: Option<T>,
+    pub data: Option<T>,
     /// 읽을 수 없어 따로 보존한 파일의 경로.
-    kept: Option<String>,
+    pub kept: Option<String>,
 }
 
 /// 첫 앱의 board.json을 주제 하나로 옮긴다. 읽을 수 없어 따로 보존했으면 그 경로를 돌려준다.
@@ -220,7 +220,7 @@ pub fn list_topics(app: AppHandle) -> Result<TopicList, String> {
     };
     for path in entries.flatten().map(|entry| entry.path()) {
         let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
-        let Some(id) = name.strip_suffix(".json").filter(|id| is_topic_id(id)) else { continue };
+        let Some(id) = name.strip_suffix(".json").filter(|id| is_id(id)) else { continue };
         match load::<Topic>(&path) {
             Ok(Loaded { data: Some(topic), .. }) => list.topics.push(Summary {
                 id: id.to_string(),
@@ -262,20 +262,20 @@ pub fn save_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
     save(&data_file(&app, SETTINGS)?, &settings)
 }
 
-fn data_file(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
+pub fn data_file(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     Ok(dir.join(name))
 }
 
 fn topic_file(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
-    if !is_topic_id(id) {
+    if !is_id(id) {
         return Err(format!("주제 번호가 올바르지 않습니다. {id}"));
     }
     Ok(data_file(app, TOPICS)?.join(format!("{id}.json")))
 }
 
 /// 번호가 파일 이름이 되므로 폴더를 벗어날 글자를 막는다. 점이 없어 따로 보존한 파일도 걸러진다.
-fn is_topic_id(id: &str) -> bool {
+pub fn is_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
@@ -289,7 +289,7 @@ fn modified_millis(path: &Path) -> std::io::Result<u64> {
 }
 
 /// 읽을 수 없는 내용이면 덮어쓰지 않도록 이름을 바꿔 보존한다.
-fn load<T: DeserializeOwned>(path: &Path) -> Result<Loaded<T>, String> {
+pub fn load<T: DeserializeOwned>(path: &Path) -> Result<Loaded<T>, String> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == ErrorKind::NotFound => {
@@ -317,7 +317,7 @@ fn keep_aside(path: &Path) -> std::io::Result<PathBuf> {
 }
 
 /// 임시 파일에 다 쓴 뒤 바꿔치기해, 쓰다가 꺼져도 이전 파일이 온전히 남는다.
-fn save(path: &Path, data: &impl Serialize) -> Result<(), String> {
+pub fn save(path: &Path, data: &impl Serialize) -> Result<(), String> {
     let write = || -> std::io::Result<()> {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;

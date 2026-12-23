@@ -633,8 +633,11 @@ static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^<[a-zA-Z][a-zA-Z_-]
 
 /* ---------- 가리기 ---------- */
 
+pub const PRIVATE_KEY: &str =
+    r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)";
+
 /// 비밀번호, 토큰, 연락처처럼 보이는 값을 가린다. 모양으로만 찾으므로 다 가린다고 볼 수 없다.
-fn hide_secrets(text: &str) -> String {
+pub fn hide_secrets(text: &str) -> String {
     let mut text = text.to_string();
     for (pattern, shown) in SECRETS.iter() {
         text = pattern.replace_all(&text, *shown).into_owned();
@@ -652,7 +655,7 @@ static LONG_WORD: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[A-Za-z0-9_+=-]{28,}").unwrap());
 static SECRETS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
     [
-        (r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)", "(가림)"),
+        (PRIVATE_KEY, "(가림)"),
         (r"\b(?:sk|pk|rk|gh[pousr]|github_pat|glpat|xox[a-z]|npm|hf)[-_][A-Za-z0-9_-]{12,}", "(가림)"),
         (r"\b(?:AKIA[0-9A-Z]{16}|AIza[A-Za-z0-9_-]{30,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_.-]+)", "(가림)"),
         (r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}", "$1 (가림)"),

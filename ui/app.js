@@ -574,6 +574,7 @@ addEventListener('keydown', e => {
   e.preventDefault(); e.stopPropagation(); document.execCommand(e.shiftKey ? 'redo' : 'undo');
 }, true);
 addEventListener('keydown', e => {
+  if (inSheet(e)) return;
   if (isUndo(e)) { e.preventDefault(); return undo(); }
   if (e.key === 'Escape') { if (drag) endDrag(e, true); closePops(); }
   if (!isTyping(e.target) && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.length === 1 && e.key !== ' ') focusInput();
@@ -902,7 +903,7 @@ async function saved() { persist(); await saving; return lastSaved !== ''; }
 async function openTopic(id, resumed = '') {
   const mine = ++opening;
   closePops();
-  if (id === cur || !await saved()) return;
+  if (id === cur || holdSheet() || !await saved()) return;
   let topic;
   try { topic = await invoke('load_topic', { id }); } catch (e) { return say(String(e), 15000); }
   if (mine === opening) show(id, topic, resumed);
@@ -910,7 +911,7 @@ async function openTopic(id, resumed = '') {
 async function newTopic() {
   const mine = ++opening;
   closePops();
-  if (cur && !await saved()) return;
+  if (holdSheet() || cur && !await saved()) return;
   if (mine === opening) { app.dataset.way = 'talk'; show(uid('b'), blank()); }
 }
 function show(id, topic, resumed = '') {
@@ -925,7 +926,7 @@ function show(id, topic, resumed = '') {
   cur = id; fromFile(topic); lastSaved = JSON.stringify(toFile());
   state.pending.forEach(i => tried.add(i.id));
   if (talk.status === 'ask' && talk.turns.length) talk.resumed = resumed;
-  render(); renderTalk(true); grow(); fit(false); focusInput(); findRelated();
+  render(); renderTalk(true); grow(); fit(false); focusInput(); findRelated(); showSources();
 }
 async function listTopics() {
   await saved();
@@ -1008,4 +1009,5 @@ async function start() {
   if (notices.length) say(notices.join(' '), 30000);
 }
 inp.disabled = ans.disabled = true;
-start();
+// 자료 화면(source.js)까지 다 읽은 뒤에 시작한다.
+addEventListener('DOMContentLoaded', start);

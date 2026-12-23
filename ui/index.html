@@ -19,6 +19,7 @@
     <div class="right">
       <button class="tb" id="undo" title="되돌리기 (⌘Z, Ctrl+Z)" aria-label="되돌리기"><svg class="ic" viewBox="0 0 20 20"><path d="M4 8h8a4.5 4.5 0 0 1 0 9H8M4 8l4-4M4 8l4 4"/></svg></button>
       <button class="tb" id="again" title="전체를 다시 묶기" aria-label="다시 묶기"><svg class="ic" viewBox="0 0 20 20"><path d="M16.5 8A7 7 0 0 0 4 6.500M3.500 12A7 7 0 0 0 16 13.500M4 3v3.500h3.500M16 17v-3.500h-3.500"/></svg><span class="lb">다시 묶기</span></button>
+      <button class="tb" id="srcOpen" aria-expanded="false" aria-label="자료" title="자료"><svg class="ic" viewBox="0 0 20 20"><path d="M5 2.500h7l3.500 3.500v11.500H5zM12 2.500V6h3.500M7.500 10h5M7.500 13.500h5"/></svg><span class="lb">자료</span><b id="srcCount" hidden></b></button>
       <button class="tb" data-pop="skin" aria-expanded="false" aria-label="스킨"><svg class="ic" viewBox="0 0 20 20"><path d="M10 3a7 7 0 1 0 0 14c1.500 0 2-1 1.500-2-.6-1.300.2-2.500 1.700-2.500H15a2 2 0 0 0 2-2C17 6 14 3 10 3z"/><path d="M6.500 9.500h.01M9 6.500h.01M12.500 7h.01"/></svg><span class="lb">스킨</span></button>
       <button class="tb" data-pop="export" aria-expanded="false" aria-label="내보내기"><svg class="ic" viewBox="0 0 20 20"><path d="M10 12.500V3M6.500 6.500 10 3l3.500 3.500M4 11v5.500h12V11"/></svg><span class="lb">내보내기</span></button>
       <button class="tb" data-pop="set" aria-expanded="false" title="설정" aria-label="설정"><svg class="ic" viewBox="0 0 20 20"><path d="M3 6h8M15 6h2M3 14h2M9 14h8"/><circle cx="13" cy="6" r="2"/><circle cx="7" cy="14" r="2"/></svg></button>
@@ -51,6 +52,8 @@
     <div class="line" id="line"><input id="inp" aria-label="아이디어 입력" autocomplete="off" spellcheck="false" placeholder="생각나는 대로 적고 Enter"><button class="go" id="go" disabled>정리하기</button></div>
   </div>
 
+  <section class="sheet" id="sheet" hidden tabindex="-1" aria-label="자료"></section>
+
   <aside class="pop" id="pop-boards" hidden aria-label="주제 목록"><h2>주제</h2><button class="small" id="newBoard">새 주제 시작</button><div class="sift"><input id="boardFind" aria-label="주제 찾기" placeholder="주제와 글에서 찾기" autocomplete="off" spellcheck="false"><select id="boardSort" aria-label="정렬"><option value="new">최근순</option><option value="name">이름순</option></select></div><div id="boards"></div></aside>
   <aside class="pop" id="pop-skin" hidden aria-label="스킨"><h2>스킨</h2><div class="skins" id="skins"></div></aside>
   <aside class="pop" id="pop-export" hidden aria-label="내보내기"><h2>내보내기</h2>
@@ -76,5 +79,6 @@
 
 <script src="app.js"></script>
 <script src="export.js"></script>
+<script src="source.js"></script>
 </body>
 </html>

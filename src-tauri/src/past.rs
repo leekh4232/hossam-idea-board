@@ -543,11 +543,7 @@ fn human(text: String) -> Result<Option<String>, Automatic> {
     if ai::is_own_prompt(&text) {
         return Err(Automatic);
     }
-    let mut text = without_notices(&REMINDER.replace_all(&text, "")).trim().to_string();
-    // Orca가 워커에게 맡길 때 앞에 붙이는 안내.
-    if text.starts_with("You are working inside Orca") {
-        text = text.split_once("=== TASK ===").map(|(_, task)| task.trim().to_string()).unwrap_or_default();
-    }
+    let text = without_notices(&REMINDER.replace_all(&text, "")).trim().to_string();
     let injected = TAG.is_match(&text) || text.starts_with("# AGENTS.md");
     Ok((!injected && !text.is_empty()).then_some(text))
 }
@@ -565,6 +561,8 @@ fn without_notices(text: &str) -> String {
         "[Orca sent this automation run",
         "[Orca: it is ",
         "[Orca: you are in your first run",
+        // 봇이 워커에게 맡긴 일. 안내 뒤의 본문도 봇이 쓴 글이다.
+        "You are working inside Orca",
     ];
     /// 뒤에 문서나 목록이 끝 표시 없이 붙는 안내.
     const WITH_BODY: &[&str] = &["[Your ", "[Orca rules update", "[Since your last message"];

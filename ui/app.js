@@ -12,21 +12,28 @@ const KIND = {
 const X = '<svg class="ic" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15"/></svg>';
 
 /* ---------- 상태 ---------- */
-let state = { title: '새 보드', skin: 'studio', groups: [], pending: [] };
+let cur = '', state, calls = 0;  // 열어 둔 주제의 번호, 되돌릴 수 있는 보드, 이 주제에서 AI를 부른 횟수
 let view = { x: 0, y: 0, k: 1 }, history = [], timer = 0, toastTimer = 0;
-let busy = null;    // AI를 기다리는 동안 { count, ids }
-let failed = null;  // 마지막 호출이 실패했으면 { text, retry }
+let busy = null;    // 글을 묶는 AI를 기다리는 동안 { count, ids, call }
+let failed = null;  // 글 묶기가 실패했으면 { text, retry }
 // 한 번 보냈거나 되돌려 놓은 글. 이런 글만 남았을 때는 저절로 AI를 부르지 않는다.
 const tried = new Set();
 const conf = { when: 'auto', ai: 'Claude Code' };
 const pos = new Map(), els = new Map();
 const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const kindOf = s => /[?？]$|(까|나요|는가|는지|을지|ㄹ지)$/.test(s) ? '질문' : /(다|요|죠|자|네)[.!]?$/.test(s) && !/(필요|중요|개요)$/.test(s) && /\s/.test(s) ? '문장' : /\s/.test(s) && s.length > 9 ? '메모' : '단어';
-const newItem = text => ({ id: uid('i'), text, pinned: false });
+const newItem = text => ({ id: uid('i'), text, pinned: false, ai: false });
 const allItems = () => state.groups.flatMap(g => g.items);
 const groupOf = id => state.groups.find(g => g.items.some(i => i.id === id));
 // WebKit은 한글을 확정하는 Enter의 isComposing을 false로 주므로 keyCode도 본다.
 const composing = e => e.isComposing || e.keyCode === 229;
+const pause = ms => new Promise(done => setTimeout(done, ms));
+const otherAi = () => conf.ai === 'Codex' ? 'Claude Code' : 'Codex';
+// 앱은 번호가 커지는 순서로 호출을 멈춘다. 화면을 다시 불러와도 커지도록 시각에서 시작한다.
+let lastCall = 0;
+const nextCall = () => (lastCall = Math.max(lastCall + 1, Date.now()));
+const stopCall = call => invoke('stop_ai', { call });
+const asFailure = e => e.text ? e : { kind: 'other', text: String(e) };
 
 function newGroup(name, more) {
   const used = [1, 2, 3, 4, 5, 6].map(c => [state.groups.filter(g => g.color === c).length, c]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
@@ -46,46 +53,53 @@ function undo() {
 }
 
 /* ---------- 저장 ---------- */
-let canSave = false, lastSaved = '', saving = Promise.resolve();
+let lastSaved = '', saving = Promise.resolve();
 const toFile = () => ({
   title: state.title, skin: state.skin,
   groups: state.groups.map(g => ({
     id: g.id, name: g.name, named_by: g.human ? 'human' : 'ai', color: g.color,
     note: { x: g.x, y: g.y }, map: { side: g.side },
-    items: g.items.map(({ id, text, pinned }) => ({ id, text, pinned })),
+    items: g.items.map(({ id, text, pinned, ai }) => ({ id, text, pinned, ai })),
   })),
-  pending: state.pending.map(({ id, text }) => ({ id, text })),
+  pending: state.pending.map(({ id, text, ai }) => ({ id, text, ai })),
+  calls, draft: ans.value,
+  talk: talk.status === 'idle' ? null : { topic: talk.topic, skipped: talk.skipped, turns: talk.turns, now: talk.now },
 });
-const fromFile = f => ({
-  title: f.title, skin: f.skin,
-  groups: f.groups.map(g => ({ id: g.id, name: g.name, human: g.named_by === 'human', color: g.color, x: g.note.x, y: g.note.y, side: g.map.side, items: g.items })),
-  pending: f.pending.map(i => ({ ...i, pinned: false })),
-});
+function fromFile(f) {
+  state = {
+    title: f.title, skin: f.skin,
+    groups: f.groups.map(g => ({ id: g.id, name: g.name, human: g.named_by === 'human', color: g.color, x: g.note.x, y: g.note.y, side: g.map.side, items: g.items })),
+    pending: f.pending.map(i => ({ ...i, pinned: false })),
+  };
+  calls = f.calls; ans.value = f.draft;
+  // 기다리다가 꺼진 주제에는 질문이 없다. 저절로 다시 부르지 않고 멈춘 것으로 보여 준다.
+  talk = Object.assign(newTalk(), f.talk, f.talk && (f.talk.now ? { status: 'ask' } : { status: 'fail', why: STOPPED }));
+}
 function persist() {
-  if (!canSave) return;
-  const data = toFile(), text = JSON.stringify(data);
+  const id = cur, data = toFile(), text = JSON.stringify(data);
   if (text === lastSaved) return;
   lastSaved = text;
   // 앞의 저장이 끝난 뒤 저장해야 옛 내용이 새 내용을 덮지 않는다.
-  saving = saving.then(() => invoke('save_board', { board: data })).catch(e => { lastSaved = ''; say(`저장하지 못했습니다. ${e}`, 15000); });
+  saving = saving.then(() => invoke('save_topic', { id, topic: data })).catch(e => { if (cur === id) lastSaved = ''; say(`저장하지 못했습니다. ${e}`, 15000); });
 }
 function saveSettings() { invoke('save_settings', { settings: conf }).catch(e => say(`설정을 저장하지 못했습니다. ${e}`, 15000)); }
 
 /* ---------- 크기 재기 ---------- */
 const heights = new Map();
-const probe = Object.assign(document.createElement('div'), { className: 'item probe', innerHTML: '<span class="txt"></span>' });
+const probe = Object.assign(document.createElement('div'), { className: 'item probe', innerHTML: '<span class="txt"></span><button class="ai">AI</button>' });
 probe.style.width = ITEM_W + 'px';
 world.append(probe);
-function heightOf(text) {
-  if (!heights.has(text)) { probe.firstChild.textContent = text; heights.set(text, probe.offsetHeight); }
-  return heights.get(text);
+function heightOf({ text, ai }) {
+  const key = `${ai}${text}`;
+  if (!heights.has(key)) { probe.firstChild.textContent = text; probe.lastChild.hidden = !ai; heights.set(key, probe.offsetHeight); }
+  return heights.get(key);
 }
 
 /* ---------- 배치 ---------- */
 const hit = (a, b) => a.x < b.x + b.w + GAP && b.x < a.x + a.w + GAP && a.y < b.y + b.h + GAP && b.y < a.y + a.h + GAP;
 function layoutNotes(fixed) {
-  for (const g of state.groups) { g.w = W; g.h = Math.max(112, HEAD + 14 + g.items.reduce((s, i) => s + heightOf(i.text) + 2, 0)); }
-  const cols = Math.min(5, Math.max(3, Math.floor((board.clientWidth - 60) / (W + GAP))));
+  for (const g of state.groups) { g.w = W; g.h = Math.max(112, HEAD + 14 + g.items.reduce((s, i) => s + heightOf(i) + 2, 0)); }
+  const cols = Math.min(5, Math.max(3, Math.floor((board.clientWidth - leftPad() - 60) / (W + GAP))));
   const placed = [];
   const push = g => { for (let o; (o = placed.find(p => hit(g, p)));) g.y = o.y + o.h + GAP; placed.push(g); };
   const known = state.groups.filter(g => g.x !== null).sort((a, b) => (b === fixed) - (a === fixed) || a.y - b.y);
@@ -103,7 +117,7 @@ function layoutNotes(fixed) {
   for (const g of state.groups) {
     pos.set(g.id, { x: g.x, y: g.y, w: g.w, h: g.h });
     let y = g.y + HEAD;
-    for (const i of g.items) { const h = heightOf(i.text); pos.set(i.id, { x: g.x + 8, y, w: ITEM_W, h }); y += h + 2; }
+    for (const i of g.items) { const h = heightOf(i); pos.set(i.id, { x: g.x + 8, y, w: ITEM_W, h }); y += h + 2; }
   }
 }
 
@@ -118,7 +132,7 @@ function makeGroup(g) {
 function makeItem(i) {
   const el = document.createElement('div');
   el.dataset.i = i.id; el.tabIndex = 0;
-  el.innerHTML = '<svg class="ic kind" viewBox="0 0 16 16" aria-hidden="true"></svg><span class="txt"></span><button class="del" title="지우기" aria-label="지우기" tabindex="-1">' + X + '</button>';
+  el.innerHTML = '<svg class="ic kind" viewBox="0 0 16 16" aria-hidden="true"></svg><span class="txt"></span><button class="ai" title="AI가 정리한 글. 누르면 어느 답에서 나왔는지 보여 줌">AI</button><button class="del" title="지우기" aria-label="지우기" tabindex="-1">' + X + '</button>';
   return el;
 }
 // from: 미분류에서 날아올 글의 처음 자리. fixed: 방금 놓아서 자리를 지킬 그룹.
@@ -146,7 +160,8 @@ function render({ from, fixed } = {}) {
       const kind = kindOf(i.text);
       it.firstChild.innerHTML = KIND[kind];
       if (it.children[1].contentEditable !== 'plaintext-only') it.children[1].textContent = i.text;
-      it.setAttribute('aria-label', `${kind}: ${i.text}`);
+      it.children[2].hidden = !i.ai;
+      it.setAttribute('aria-label', `${kind}${i.ai ? ', AI가 정리한 글' : ''}: ${i.text}`);
       it.style.zIndex = n * 2 + 2;
       const start = from && from.get(i.id);
       if (born && start) { it.style.transition = 'none'; place(it, { ...pos.get(i.id), ...start }); void it.offsetWidth; it.style.transition = ''; }
@@ -155,30 +170,30 @@ function render({ from, fixed } = {}) {
   });
   for (const [id, el] of els) if (!live.has(id)) { el.remove(); els.delete(id); }
   if (document.activeElement !== $('title')) $('title').value = state.title;
-  $('empty').hidden = !!(state.groups.length || state.pending.length);
+  $('empty').hidden = talkOn() || !!(state.groups.length || state.pending.length);
   $('undo').disabled = !history.length;
-  renderDock();
-  persist();
+  renderDock(); renderTalk();
 }
 function renderDock() {
-  const n = state.pending.length;
-  $('again').disabled = !!busy || !state.groups.length;
-  $('tray').hidden = !n && !busy && !failed;
+  const n = state.pending.length, dropping = talkOn() && !!drag && drag.on && drag.type === 'item', tray = n || busy || failed || dropping;
+  $('again').disabled = !!busy || talk.status === 'wait' || !state.groups.length;
+  $('dock').hidden = talkOn() && !tray; $('line').hidden = talkOn() && !n; inp.hidden = talkOn();
+  $('tray').hidden = !tray;
   $('chips').replaceChildren(...state.pending.map(i => Object.assign(document.createElement('div'), { className: busy && busy.ids.has(i.id) ? 'chip sent' : 'chip', textContent: i.text })));
   $('chips').scrollTop = 1e5;
   const h = $('trayH');
   if (failed) {
-    const other = conf.ai === 'Codex' ? 'Claude Code' : 'Codex';
+    const other = otherAi();
     h.innerHTML = '<span class="bad"></span><span class="act"><button class="small" id="swap"></button></span>';
     h.firstChild.textContent = failed.text + (n ? ` 글 ${n}개는 여기 그대로 있습니다.` : ' 보드의 글은 그대로 있습니다.');
     $('swap').textContent = `${other}로 바꿔 정리`;
-    $('swap').onclick = () => { const { retry } = failed; failed = null; conf.ai = other; showSettings(); saveSettings(); retry(); };
+    $('swap').onclick = () => { const { retry } = failed; failed = null; setAi(other); render(); retry(); };
   } else {
     h.innerHTML = '<b></b><span></span>';
-    h.children[0].textContent = busy ? `${conf.ai}가 묶는 중` : `미분류 ${n}`;
-    h.children[1].textContent = busy ? `글 ${busy.count}개` : conf.when === 'auto' && hasUntried() ? '입력을 멈추면 3초 뒤 정리합니다' : '';
+    h.children[0].textContent = busy ? `${conf.ai}가 묶는 중` : n ? `미분류 ${n}` : '여기에 놓으면 미분류로 옮깁니다';
+    h.children[1].textContent = busy ? `글 ${busy.count}개` : owed ? '대화의 답이 오면 정리합니다' : conf.when === 'auto' && hasUntried() ? '입력을 멈추면 3초 뒤 정리합니다' : '';
   }
-  $('go').disabled = !n || !!busy; $('go').textContent = busy ? '묶는 중' : n ? `${n}개 정리하기` : '정리하기';
+  $('go').disabled = !n || !!busy || owed; $('go').textContent = busy ? '묶는 중' : n ? `${n}개 정리하기` : '정리하기';
 }
 function say(text, ms = 3200) {
   $('live').textContent = text; $('toast').textContent = text; $('toast').hidden = false;
@@ -197,18 +212,18 @@ function bounds() {
   const x = Math.min(...z.map(r => r.x)), y = Math.min(...z.map(r => r.y));
   return { x, y, w: Math.max(...z.map(r => r.x + r.w)) - x, h: Math.max(...z.map(r => r.y + r.h)) - y };
 }
-const dockTop = () => $('dock').offsetHeight + 40;
+const dockTop = () => $('dock').offsetHeight + 40; // 숨긴 칸의 높이는 0
 function fit(ease = true) {
-  const b = bounds(), bw = board.clientWidth, bh = board.clientHeight - dockTop();
-  if (!b) { view = { x: bw / 2, y: bh / 2, k: 1 }; return applyView(ease); }
+  const b = bounds(), left = leftPad(), bw = board.clientWidth - left, bh = board.clientHeight - dockTop();
+  if (!b) { view = { x: left + bw / 2, y: bh / 2, k: 1 }; return applyView(ease); }
   const k = Math.max(.35, Math.min(1.1, (bw - 72) / b.w, (bh - 56) / b.h));
-  view = { k, x: (bw - b.w * k) / 2 - b.x * k, y: Math.max(28, (bh - b.h * k) / 2) - b.y * k };
+  view = { k, x: left + (bw - b.w * k) / 2 - b.x * k, y: Math.max(28, (bh - b.h * k) / 2) - b.y * k };
   applyView(ease);
 }
 function fitIfHidden() {
   const b = bounds(); if (!b) return;
   const l = b.x * view.k + view.x, t = b.y * view.k + view.y;
-  if (l < 0 || t < 0 || l + b.w * view.k > board.clientWidth || t + b.h * view.k > board.clientHeight - dockTop()) fit();
+  if (l < leftPad() || t < 0 || l + b.w * view.k > board.clientWidth || t + b.h * view.k > board.clientHeight - dockTop()) fit();
 }
 function zoomAt(cx, cy, f, ease) {
   const k = Math.max(.25, Math.min(2.5, view.k * f));
@@ -227,7 +242,7 @@ function add(text) {
 const hasUntried = () => state.pending.some(i => !tried.has(i.id));
 function schedule() {
   clearTimeout(timer);
-  if (busy || failed || !hasUntried()) return;
+  if (busy || failed || owed || !hasUntried()) return;
   if (conf.when === 'auto') timer = setTimeout(organize, IDLE_MS);
   if (conf.when === 'each') organize();
 }
@@ -240,13 +255,16 @@ async function askAi(groups, items, retry) {
     new_items: items.map(number),
   };
   const ids = new Set(items.map(i => i.id));
-  busy = { count: items.length, ids }; failed = null; renderDock();
+  const job = busy = { count: items.length, ids, call: nextCall() };
+  failed = null; calls++; renderDock();
   let answer = null;
-  try { answer = await invoke('ask_ai', { ai: conf.ai, request }); } catch (e) { failed = { text: String(e), retry }; }
+  try { answer = await invoke('ask_ai', { ai: conf.ai, call: job.call, request }); } catch (e) { if (busy === job) failed = { text: asFailure(e).text, retry }; }
   // 끄는 중에 보드를 다시 그리면 손에 든 글이 튄다.
-  while (drag) await new Promise(r => setTimeout(r, 100));
+  while (busy === job && drag) await pause(100);
+  // 기다리는 동안 다른 주제로 옮겼으면 버린다.
+  if (busy !== job) return null;
   busy = null;
-  if (!answer) { renderDock(); return null; }
+  if (!answer) { render(); return null; }
 
   const targets = new Map();
   const aim = (numbers, target) => { for (const n of numbers) { const id = itemIds.get(n); if (ids.has(id) && !targets.has(id)) targets.set(id, target); } };
@@ -265,6 +283,8 @@ function targetGroup(target) {
 async function organize() {
   clearTimeout(timer);
   if (busy || !state.pending.length) return;
+  // AI는 한 번에 하나만 부른다. 대화가 끝나면 afterTalk가 이어서 부른다.
+  if (talk.status === 'wait') { owed = true; return renderDock(); }
   const seen = new Set(allItems().map(i => i.text)), sent = [], doubles = [];
   for (const i of state.pending) { (seen.has(i.text) ? doubles : sent).push(i); seen.add(i.text); tried.add(i.id); }
   const targets = sent.length ? await askAi(state.groups, sent, organize) : new Map();
@@ -290,7 +310,7 @@ async function organize() {
   say(`글 ${moved}개를 묶었습니다` + (same ? `. 같은 글 ${same}개는 합쳤습니다` : '') + (left ? `. ${left}개는 미분류에 남았습니다` : ''));
 }
 async function regroup() {
-  if (busy) return;
+  if (busy || talk.status === 'wait') return;
   clearTimeout(timer);
   const home = new Map(), loose = [];
   for (const g of state.groups) for (const i of g.items) if (!i.pinned) { home.set(i.id, g.id); loose.push(i); }
@@ -352,7 +372,7 @@ function startDrag() {
   drag.on = true; board.setPointerCapture(drag.id);
   if (drag.type === 'pan') return board.classList.add('pan');
   drag.el.classList.add('drag');
-  if (drag.type === 'item') { drag.el.style.zIndex = 9999; return; }
+  if (drag.type === 'item') { renderDock(); drag.el.style.zIndex = 9999; return; }
   const g = state.groups.find(o => o.id === drag.el.dataset.g);
   drag.ids = [g.id, ...g.items.map(i => i.id)];
   drag.ids.forEach((id, n) => { const el = els.get(id); el.classList.add('drag'); el.style.zIndex = 9990 + (n ? 1 : 0); });
@@ -435,12 +455,13 @@ function editTitle(el) {
 }
 function editItem(el) {
   const id = el.dataset.i, find = () => allItems().find(o => o.id === id);
-  editable(el.children[1], find().text, v => { const i = find(); if (i) { save(); i.text = v; } });
+  editable(el.children[1], find().text, v => { const i = find(); if (i) { save(); i.text = v; i.ai = false; } });
 }
 function removeItem(id) { const g = groupOf(id); if (!g) return; save(); g.items = g.items.filter(i => i.id !== id); state.groups = state.groups.filter(o => o.items.length); render(); say('지웠습니다. 되돌리기로 살릴 수 있습니다'); }
 board.addEventListener('dblclick', e => { const it = e.target.closest('.item'); if (it && !e.target.closest('button')) editItem(it); });
 board.addEventListener('click', e => {
   const del = e.target.closest('.del'), act = e.target.closest('.g-act');
+  if (e.target.closest('.ai')) toSource(e.target.closest('.item').dataset.i);
   if (del) removeItem(del.parentElement.dataset.i);
   if (act) {
     save(); const g = state.groups.find(o => o.id === act.parentElement.dataset.g);
@@ -452,7 +473,7 @@ board.addEventListener('keydown', e => {
   if (composing(e)) return;
   const it = e.target.closest('.item'), t = e.target.closest('.g-title');
   if (e.key === 'Enter' && it && e.target === it) { e.preventDefault(); editItem(it); }
-  if ((e.key === 'Delete' || e.key === 'Backspace') && it && e.target === it) { e.preventDefault(); removeItem(it.dataset.i); inp.focus(); }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && it && e.target === it) { e.preventDefault(); removeItem(it.dataset.i); focusInput(); }
   if (e.key === 'Enter' && t) { e.preventDefault(); editTitle(t.parentElement); }
 });
 
@@ -473,26 +494,280 @@ $('zIn').onclick = () => zoomAt(board.clientWidth / 2, board.clientHeight / 2, 1
 $('zOut').onclick = () => zoomAt(board.clientWidth / 2, board.clientHeight / 2, 1 / 1.2, true);
 $('zPct').onclick = () => fit();
 
-const isTyping = el => el.isContentEditable || el.matches('input');
+const isTyping = el => el.isContentEditable || el.matches('input,textarea');
 // 한글 자판에서는 key가 ㅋ일 수 있어 code도 본다.
 const isUndo = e => (e.metaKey || e.ctrlKey) && (e.key.toLowerCase() === 'z' || e.code === 'KeyZ');
 // 앱 메뉴에 실행 취소가 없어 글자 입력의 되돌리기도 직접 부른다.
 addEventListener('keydown', e => {
-  if (!isUndo(e) || !isTyping(e.target) || (e.target === inp && !inp.value)) return;
+  if (!isUndo(e) || !isTyping(e.target) || ((e.target === inp || e.target === ans) && !e.target.value)) return;
   e.preventDefault(); e.stopPropagation(); document.execCommand(e.shiftKey ? 'redo' : 'undo');
 }, true);
 addEventListener('keydown', e => {
   if (isUndo(e)) { e.preventDefault(); return undo(); }
   if (e.key === 'Escape') { if (drag) endDrag(e, true); closePops(); }
-  if (!isTyping(e.target) && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.length === 1 && e.key !== ' ') inp.focus();
+  if (!isTyping(e.target) && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.length === 1 && e.key !== ' ') focusInput();
 });
+
+/* ---------- 대화 ---------- */
+const ans = $('ans'), log = $('log');
+const SENT = { 'Claude Code': 'Anthropic으로', Codex: 'OpenAI로' };
+const STOPPED = { kind: 'other', text: '기다리기를 멈췄습니다' };
+const LOOSE_GROUP = '더 생각해 볼 것';
+let talk, runs = 0, tickTimer = 0, draftTimer = 0, hintsOpen = false, nowKey = '';
+let owed = false; // 대화를 기다리느라 미룬 정리가 있으면 true
+// status: idle(시작 전), ask(질문이 나와 있음), wait(AI를 기다림), fail(why에 까닭)
+const newTalk = () => ({ topic: '', skipped: [], turns: [], now: null, status: 'idle', why: null, since: 0, run: 0, call: 0, resumed: '' });
+const talkOn = () => app.dataset.way === 'talk';
+const isSplit = () => talkOn() && !!(state.groups.length || state.pending.length || talk.turns.some(t => t.done));
+const leftPad = () => isSplit() ? (innerWidth <= 1180 ? 380 : 440) : 0;
+const make = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls || '', textContent: text || '' });
+const button = (cls, text, run) => Object.assign(make('button', cls, text), { onclick: run });
+const findNote = id => allItems().find(i => i.id === id) || state.pending.find(i => i.id === id);
+const lastTurn = () => talk.turns[talk.turns.length - 1];
+const openTurn = () => { const t = lastTurn(); return t && !t.done ? t : null; };
+const seconds = () => Math.floor((Date.now() - talk.since) / 1000) + '초';
+
+// 보드의 그룹에 짧은 번호를 붙여 보낸다. groups는 답을 반영할 때 번호를 되돌리는 표다.
+function talkRequest() {
+  const fresh = openTurn(), groups = new Map();
+  const board = state.groups.map((g, n) => { const id = `g${n + 1}`; groups.set(id, { id: g.id, name: g.name }); return { id, name: g.name, notes: g.items.map(i => i.text) }; });
+  const request = {
+    topic: talk.topic || state.title, board,
+    recent_turns: talk.turns.filter(t => t !== fresh).map(t => ({ question: t.ask.question, answer: t.answer })),
+    latest: fresh && { question: fresh.ask.question, answer: fresh.answer },
+    skipped_questions: talk.skipped,
+  };
+  return { request, groups };
+}
+async function callTalk() {
+  const mine = talk, run = ++runs;
+  Object.assign(mine, { status: 'wait', why: null, now: null, since: Date.now(), run, call: 0, resumed: '' }); hintsOpen = false;
+  clearInterval(tickTimer); tickTimer = setInterval(() => { if ($('sec')) $('sec').textContent = seconds(); }, 1000);
+  render(); renderTalk(true);
+  // 멈추거나, 다시 보내거나, 다른 주제로 옮기면 거짓이 된다. 그 뒤에 온 답은 버린다.
+  const current = () => talk === mine && mine.run === run;
+  while (current() && busy) await pause(100);
+  if (!current()) return;
+  const { request, groups } = talkRequest();
+  mine.call = nextCall(); calls++;
+  let reply = null, why = null;
+  try { reply = await invoke('ask_talk', { ai: conf.ai, call: mine.call, request }); } catch (e) { why = asFailure(e); }
+  while (current() && drag) await pause(100);
+  if (!current()) return;
+  clearInterval(tickTimer);
+  if (reply) receiveTalk(reply, groups);
+  else { Object.assign(mine, { status: 'fail', why }); render(); renderTalk(true); }
+  afterTalk();
+}
+function stopTalk() {
+  if (talk.status !== 'wait') return;
+  clearInterval(tickTimer);
+  if (talk.call) stopCall(talk.call);
+  Object.assign(talk, { status: 'fail', why: STOPPED, run: 0 });
+}
+function afterTalk() { if (owed) { owed = false; renderDock(); organize(); } }
+function receiveTalk(reply, groups) {
+  const first = !isSplit(), old = new Set(allItems().map(i => i.id)), a = log.querySelector('.turn:last-child .a'), turn = openTurn();
+  if (turn) {
+    save(); turn.done = true;
+    for (const { group_id, name, text } of reply.notes) {
+      if (allItems().some(i => i.text === text)) continue;
+      const to = group_id ? groups.get(group_id) : null, note = { id: uid('i'), text, group: to ? to.name : name || LOOSE_GROUP };
+      note.group = putNote(note, to && to.id).name; turn.notes.push(note);
+    }
+    if (!turn.notes.length) history.pop();
+  }
+  Object.assign(talk, { status: 'ask', now: reply.ask });
+  const from = new Map();
+  if (a) { const r = a.getBoundingClientRect(), p = toWorld(r.left, r.top); for (const i of allItems()) if (!old.has(i.id)) from.set(i.id, p); }
+  render({ from }); renderTalk(true);
+  if (first) fit(); else fitIfHidden();
+  $('live').textContent = talk.now.question;
+}
+// 기다리는 동안 이름을 바꾼 그룹은 번호로 찾고, 없앤 그룹은 같은 이름으로 다시 만든다.
+function putNote({ id, text, group }, groupId) {
+  let g = state.groups.find(o => o.id === groupId) || state.groups.find(o => o.name === group);
+  if (!g) state.groups.push(g = newGroup(group));
+  g.items.push({ ...newItem(text), id, ai: true });
+  return g;
+}
+function answer() {
+  const v = ans.value.trim();
+  if (!v || talk.status === 'wait' || talk.status === 'fail') return;
+  if (talk.status === 'idle' && !isSplit()) { talk.topic = v; state.title = v.length > 40 ? v.slice(0, 40) + '…' : v; }
+  else talk.turns.push({ id: uid('t'), ask: talk.now || { reflect: '', question: idleText(), hints: [], others: [] }, answer: v, notes: [], done: false });
+  ans.value = ''; grow(); callTalk(); ans.focus();
+}
+function otherQuestion() {
+  talk.skipped.push(talk.now.question);
+  const o = talk.now.others[0];
+  if (!o) { callTalk(); return ans.focus(); }
+  talk.now = { ...o, reflect: '', others: talk.now.others.slice(1) }; talk.resumed = ''; hintsOpen = false; renderTalk(); ans.focus();
+}
+// 마지막 답을 입력 칸으로 되돌린다. 그 답에서 나온 글은 빼되, 사람이 고치거나 옮긴 글은 남긴다.
+function redo(t) {
+  if (t.done) {
+    save();
+    const ids = new Set(t.notes.map(n => n.id)), keep = i => !ids.has(i.id) || !i.ai || i.pinned;
+    state.groups.forEach(g => { g.items = g.items.filter(keep); });
+    state.groups = state.groups.filter(g => g.items.length); state.pending = state.pending.filter(keep);
+  }
+  talk.turns.pop(); hintsOpen = false;
+  Object.assign(talk, { now: t.ask, status: 'ask', why: null, resumed: '' });
+  // 기다리는 동안 미리 적어 둔 글이 있으면 되돌린 답 아래에 남긴다.
+  ans.value = [t.answer, ans.value.trim()].filter(Boolean).join('\n');
+  render(); renderTalk(true); grow(); ans.focus();
+}
+
+const idleText = () => isSplit() ? '이 보드에서 무엇을 더 생각해 보고 싶으세요?' : '무엇을 정리하고 싶으세요?';
+function turnEl(t, last) {
+  const el = make('article', 'turn'); el.dataset.t = t.id;
+  el.append(make('p', 'q', t.ask.question), make('p', 'a', t.answer));
+  if (t.notes.length) {
+    const got = make('div', 'got'); got.append(make('span', 'cap', '보드에 붙임'));
+    for (const n of t.notes) {
+      const i = findNote(n.id), g = i && groupOf(n.id);
+      const b = button(`bit c${g ? g.color : 6}${i ? '' : ' gone'}`, i ? i.text : n.text, () => { if (i) return locate(n.id); save(); putNote(n); render(); locate(n.id); });
+      b.title = i ? '보드에서 찾기' : '보드에서 뺀 글입니다. 누르면 다시 붙입니다'; got.append(b);
+    }
+    el.append(got);
+  }
+  if (last && talk.status !== 'wait') el.append(button('text fix', '이 답 고치기', () => redo(t)));
+  return el;
+}
+function renderTalk(toEnd) {
+  const split = isSplit(), { status, now } = talk;
+  app.dataset.stage = split || !talkOn() ? 'split' : 'start';
+  $('wTalk').setAttribute('aria-pressed', talkOn()); $('wWrite').setAttribute('aria-pressed', !talkOn());
+  const top = log.scrollTop;
+  log.hidden = !talk.turns.length && !split;
+  log.replaceChildren(...talk.turns.map((t, n) => turnEl(t, n === talk.turns.length - 1)));
+  log.scrollTop = toEnd ? log.scrollHeight : top;
+  renderNow();
+  const asking = status === 'ask';
+  $('compose').hidden = status === 'fail';
+  $('hint').hidden = !asking || !now.hints.length; $('hint').textContent = hintsOpen ? '예시 닫기' : '예시 보기'; $('hint').setAttribute('aria-expanded', hintsOpen);
+  $('other').hidden = !asking;
+  ans.placeholder = status === 'wait' ? '기다리는 동안 다음 생각을 적어 둘 수 있습니다' : status === 'idle' && !split ? '예: 봄에 열 강의, 새 앱 아이디어, 이사 준비' : '떠오르는 대로 답해 보세요';
+  $('send').textContent = status === 'wait' ? '기다리는 중' : status === 'idle' ? '시작하기' : '답하기';
+  $('send').disabled = status === 'wait' || !ans.value.trim();
+  $('foot').textContent = `적은 글은 ${conf.ai}를 거쳐 ${SENT[conf.ai]} 전송됩니다. ` + (calls ? `이 주제에서 AI를 ${calls}번 불렀습니다.` : '답할 때마다 AI를 한 번 부릅니다.');
+  persist();
+}
+// 보드를 만질 때마다 질문이 다시 떠오르지 않도록, 내용이 바뀐 때만 새로 그린다.
+function renderNow() {
+  const { status, now, why, resumed, since } = talk, key = JSON.stringify([cur, status, why, now && now.question, resumed, hintsOpen, conf.ai, idleText(), since]);
+  if (key === nowKey) return;
+  nowKey = key;
+  const box = make('section', 'now'); box.id = 'now';
+  if (status === 'idle') {
+    box.append(make('h2', '', idleText()), make('p', '', '주제를 적으면 AI가 한 번에 하나씩 묻고, 답하는 동안 옆의 보드가 채워집니다.'));
+    if (!isSplit()) box.append(button('text fix', '질문 없이 바로 적기', () => setWay('write')));
+  } else if (status === 'wait') {
+    const bones = make('div', 'bones'), row = make('div', 'row'), sec = make('b', '', seconds()); sec.id = 'sec';
+    bones.append(make('i'), make('i'));
+    const line = make('p', '', `${conf.ai}가 ${openTurn() ? '답을 읽고 보드에 붙일 글을 고르는 중 ' : '다음 질문을 고르는 중 '}`); line.append(sec);
+    row.append(line, button('btn', '멈추기', () => { stopTalk(); render(); renderTalk(true); afterTalk(); }));
+    box.append(bones, row);
+  } else if (status === 'fail') {
+    const swap = otherAi(), limit = why.kind === 'limit', row = make('div', 'row');
+    box.append(make('p', 'bad', why.text));
+    box.append(make('p', '', '적은 답은 대화에 그대로 있고, 보드도 바뀌지 않았습니다.' + (limit ? ` ${swap}로 바꿔도 지금까지의 대화가 이어집니다.` : '')));
+    const again = button('btn' + (limit ? '' : ' main'), '다시 보내기', () => { callTalk(); ans.focus(); });
+    const change = button('btn' + (limit ? ' main' : ''), `${swap}로 바꿔 보내기`, () => { setAi(swap); callTalk(); ans.focus(); });
+    row.append(...(limit ? [change, again] : [again, change]), button('btn', '질문 없이 바로 적기', () => setWay('write'))); box.append(row);
+  } else {
+    if (resumed || now.reflect) box.append(make('p', '', resumed || now.reflect));
+    box.append(make('h2', '', now.question));
+    if (hintsOpen) {
+      const list = make('div', 'hints'); list.append(make('p', '', '가까운 것을 눌러 가져온 뒤 내 말로 고쳐 보세요. 가져오기만 해서는 보드에 붙지 않습니다.'));
+      for (const h of now.hints) list.append(button('', h, () => { ans.value = (ans.value.trim() ? ans.value.trim() + '\n' : '') + h; hintsOpen = false; renderTalk(); grow(); ans.focus(); }));
+      box.append(list);
+    }
+  }
+  $('now').replaceWith(box);
+}
+const FLASH = [{ outline: '3px solid currentColor', outlineOffset: '4px' }, { outline: '3px solid transparent', outlineOffset: '4px' }];
+function locate(id) {
+  if (!groupOf(id)) return;
+  const p = pos.get(id), x = p.x * view.k + view.x, y = p.y * view.k + view.y;
+  if (x < leftPad() || y < 0 || x + p.w * view.k > board.clientWidth || y + p.h * view.k > board.clientHeight) fit();
+  els.get(id).animate(FLASH, 1600);
+}
+function toSource(id) {
+  const t = talk.turns.find(o => o.notes.some(n => n.id === id));
+  if (!t) return say('고치기 전의 답에서 나온 글이라 대화에 남아 있지 않습니다');
+  if (!talkOn()) setWay('talk');
+  const el = log.querySelector(`[data-t="${t.id}"]`);
+  log.scrollTo({ top: el.offsetTop - 32, behavior: 'smooth' }); el.animate(FLASH, 1600);
+}
+
+function grow() { ans.style.height = 'auto'; ans.style.height = Math.min(180, ans.scrollHeight) + 'px'; $('send').disabled = talk.status === 'wait' || !ans.value.trim(); }
+ans.addEventListener('input', () => { grow(); clearTimeout(draftTimer); draftTimer = setTimeout(persist, 500); });
+ans.addEventListener('keydown', e => { if (e.key !== 'Enter' || e.shiftKey || composing(e)) return; e.preventDefault(); answer(); });
+$('send').onclick = answer; $('other').onclick = otherQuestion;
+$('hint').onclick = () => { hintsOpen = !hintsOpen; renderTalk(); };
+const focusInput = () => (talkOn() ? ans : inp).focus();
+function setWay(w) { app.dataset.way = w; render(); renderTalk(true); fit(); focusInput(); }
+$('wTalk').onclick = () => setWay('talk'); $('wWrite').onclick = () => setWay('write');
+
+/* ---------- 주제마다 보드 하나와 대화 하나 ---------- */
+let opening = 0;
+const blank = () => ({ title: '새 주제', skin: 'studio', groups: [], pending: [], calls: 0, draft: '', talk: null });
+function dayOf(millis) {
+  const d = new Date(millis);
+  return d.toDateString() === new Date().toDateString() ? '오늘' : `${d.getMonth() + 1}월 ${d.getDate()}일`;
+}
+// 지금 주제를 다 저장했으면 true다. 저장하지 못한 채 다른 주제로 옮기면 쓴 글이 사라진다.
+async function saved() { persist(); await saving; return lastSaved !== ''; }
+async function openTopic(id, resumed = '') {
+  const mine = ++opening;
+  closePops();
+  if (id === cur || !await saved()) return;
+  let topic;
+  try { topic = await invoke('load_topic', { id }); } catch (e) { return say(String(e), 15000); }
+  if (mine === opening) show(id, topic, resumed);
+}
+async function newTopic() {
+  const mine = ++opening;
+  closePops();
+  if (cur && !await saved()) return;
+  if (mine === opening) { app.dataset.way = 'talk'; show(uid('b'), blank()); }
+}
+function show(id, topic, resumed = '') {
+  if (cur) {
+    if (drag) endDrag(null, true);
+    stopTalk(); persist();
+    if (busy) { stopCall(busy.call); busy = null; }
+  }
+  clearTimeout(timer); clearTimeout(draftTimer);
+  failed = null; owed = hintsOpen = false; history = [];
+  cur = id; fromFile(topic); lastSaved = JSON.stringify(toFile());
+  state.pending.forEach(i => tried.add(i.id));
+  if (talk.status === 'ask' && talk.turns.length) talk.resumed = resumed;
+  render(); renderTalk(true); grow(); fit(false); focusInput();
+}
+async function listTopics() {
+  await saved();
+  let list;
+  try { list = await invoke('list_topics'); } catch (e) { return say(String(e), 15000); }
+  if (list.problems.length) say(list.problems.join(' '), 15000);
+  // 아무것도 적지 않은 새 주제는 아직 파일이 없다.
+  if (!list.topics.some(t => t.id === cur)) list.topics.unshift({ id: cur, title: state.title, answers: 0, modified: Date.now() });
+  $('boards').replaceChildren(...list.topics.map(t => {
+    const el = button('file', '', () => openTopic(t.id)), s = make('span'); el.setAttribute('aria-current', t.id === cur);
+    s.append(make('b', '', t.title), `답 ${t.answers}개, ${Date.now() - t.modified < 60000 ? '방금' : dayOf(t.modified)}`); el.append(s); return el;
+  }));
+}
+$('newBoard').onclick = newTopic;
 
 /* ---------- 설정 ---------- */
 function closePops() { document.querySelectorAll('.pop').forEach(p => { p.hidden = true; }); document.querySelectorAll('[data-pop]').forEach(b => b.setAttribute('aria-expanded', 'false')); }
-function openPop(name) { const p = $('pop-' + name), was = !p.hidden; closePops(); if (was) return; p.hidden = false; document.querySelector(`[data-pop=${name}]`).setAttribute('aria-expanded', 'true'); }
-document.querySelectorAll('[data-pop]').forEach(b => { b.onclick = () => { openPop(b.dataset.pop); showInstalled(); }; });
+function openPop(name) { const p = $('pop-' + name), was = !p.hidden; closePops(); if (was) return; if (name === 'boards') listTopics(); else showInstalled(); p.hidden = false; document.querySelector(`[data-pop=${name}]`).setAttribute('aria-expanded', 'true'); }
+document.querySelectorAll('[data-pop]').forEach(b => { b.onclick = () => openPop(b.dataset.pop); });
 document.querySelectorAll('input[name=when]').forEach(r => { r.onchange = () => { conf.when = r.value; saveSettings(); renderDock(); schedule(); }; });
-document.querySelectorAll('input[name=ai]').forEach(r => { r.onchange = () => { conf.ai = r.value; failed = null; saveSettings(); renderDock(); }; });
+document.querySelectorAll('input[name=ai]').forEach(r => { r.onchange = () => { conf.ai = r.value; failed = null; saveSettings(); render(); }; });
+function setAi(name) { conf.ai = name; showSettings(); saveSettings(); }
 function showSettings() {
   for (const name of ['when', 'ai']) document.querySelector(`input[name=${name}][value="${conf[name]}"]`).checked = true;
 }
@@ -504,22 +779,30 @@ async function showInstalled() {
 /* ---------- 시작 ---------- */
 addEventListener('resize', () => fit(false));
 async function start() {
-  let notice = '';
+  const notices = [];
   try {
     const { data, kept } = await invoke('load_settings');
     if (data) Object.assign(conf, data);
-    if (kept) notice = `저장된 설정을 읽을 수 없어 따로 보존하고 기본값을 씁니다. ${kept}`;
-  } catch (e) { notice = `설정을 읽지 못해 기본값을 씁니다. ${e}`; }
+    if (kept) notices.push(`저장된 설정을 읽을 수 없어 따로 보존하고 기본값을 씁니다. ${kept}`);
+  } catch (e) { notices.push(`설정을 읽지 못해 기본값을 씁니다. ${e}`); }
   showSettings();
   try {
-    const { data, kept } = await invoke('load_board');
-    if (data) { state = fromFile(data); state.pending.forEach(i => tried.add(i.id)); }
-    if (kept) notice = `저장된 보드를 읽을 수 없어 따로 보존하고 새 보드를 열었습니다. ${kept}`;
-    canSave = true;
-  } catch (e) { notice = `저장된 보드를 열지 못했습니다. 원본을 지키려고 이번에는 저장하지 않습니다. ${e}`; }
-  inp.disabled = false;
-  render(); fit(false); inp.focus();
-  if (notice) say(notice, 30000);
+    const kept = await invoke('move_old_board');
+    if (kept) notices.push(`예전 보드를 읽을 수 없어 따로 보존했습니다. ${kept}`);
+  } catch (e) { notices.push(`예전 보드를 주제로 옮기지 못했습니다. 원본은 그대로 있습니다. ${e}`); }
+  let last = null;
+  try {
+    const { topics, problems } = await invoke('list_topics');
+    last = topics[0]; notices.push(...problems);
+  } catch (e) { notices.push(`주제 목록을 읽지 못했습니다. ${e}`); }
+  if (last) {
+    const day = dayOf(last.modified);
+    try { show(last.id, await invoke('load_topic', { id: last.id }), `${day === '오늘' ? day : `${day}에`} 멈춘 질문에서 이어집니다.`); } catch (e) { notices.push(String(e)); }
+  }
+  if (!cur) show(uid('b'), blank());
+  inp.disabled = ans.disabled = false;
+  focusInput();
+  if (notices.length) say(notices.join(' '), 30000);
 }
-inp.disabled = true;
+inp.disabled = ans.disabled = true;
 start();

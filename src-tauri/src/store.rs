@@ -1,14 +1,15 @@
-//! 보드와 설정을 앱 데이터 폴더의 JSON으로 저장한다.
+//! 주제와 설정을 앱 데이터 폴더의 JSON으로 저장한다. 주제 하나가 파일 하나다.
 
 use crate::ai::Ai;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use std::cmp::Reverse;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 
-const BOARD: &str = "board.json";
+const TOPICS: &str = "topics";
 const SETTINGS: &str = "settings.json";
 
 #[derive(Serialize, Deserialize)]
@@ -34,12 +35,16 @@ struct Item {
     id: String,
     text: String,
     pinned: bool,
+    #[serde(default)]
+    ai: bool,
 }
 
 #[derive(Serialize, Deserialize)]
 struct PendingItem {
     id: String,
     text: String,
+    #[serde(default)]
+    ai: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -54,11 +59,70 @@ struct Group {
 }
 
 #[derive(Serialize, Deserialize)]
-pub struct Board {
+pub struct Choice {
+    pub question: String,
+    pub hints: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Ask {
+    pub reflect: String,
+    pub question: String,
+    pub hints: Vec<String>,
+    pub others: Vec<Choice>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct TurnNote {
+    id: String,
+    text: String,
+    group: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Turn {
+    id: String,
+    ask: Ask,
+    answer: String,
+    done: bool,
+    notes: Vec<TurnNote>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Talk {
+    topic: String,
+    skipped: Vec<String>,
+    turns: Vec<Turn>,
+    now: Option<Ask>,
+}
+
+/// 기본값이 있는 칸은 첫 앱의 board.json에 없던 것이다.
+#[derive(Serialize, Deserialize)]
+pub struct Topic {
     title: String,
     skin: String,
     groups: Vec<Group>,
     pending: Vec<PendingItem>,
+    #[serde(default)]
+    calls: u32,
+    #[serde(default)]
+    draft: String,
+    #[serde(default)]
+    talk: Option<Talk>,
+}
+
+#[derive(Serialize)]
+struct Summary {
+    id: String,
+    title: String,
+    answers: usize,
+    modified: u64,
+}
+
+#[derive(Serialize)]
+pub struct TopicList {
+    topics: Vec<Summary>,
+    problems: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -82,24 +146,75 @@ pub struct Loaded<T> {
     kept: Option<String>,
 }
 
+/// 첫 앱의 board.json을 주제 하나로 옮긴다. 읽을 수 없어 따로 보존했으면 그 경로를 돌려준다.
+/// 주제의 번호를 원본의 수정 시각으로 지어, 옮기다가 꺼져도 다시 켤 때 같은 주제가 두 번 생기지 않는다.
 #[tauri::command(async)]
-pub fn load_board(app: AppHandle) -> Result<Loaded<Board>, String> {
-    load(&app, BOARD)
+pub fn move_old_board(app: AppHandle) -> Result<Option<String>, String> {
+    let old = data_file(&app, "board.json")?;
+    let Loaded { data, kept } = load::<Topic>(&old)?;
+    let Some(topic) = data else { return Ok(kept) };
+    let move_file = || -> Result<(), String> {
+        let millis = modified_millis(&old).map_err(|e| e.to_string())?;
+        let new = topic_file(&app, &format!("board-{millis}"))?;
+        if !new.try_exists().map_err(|e| e.to_string())? {
+            save(&new, &topic)?;
+        }
+        fs::rename(&old, old.with_extension(format!("moved-{millis}.json"))).map_err(|e| e.to_string())
+    };
+    move_file().map_err(|e| format!("{}: {e}", old.display()))?;
+    Ok(None)
 }
 
 #[tauri::command(async)]
-pub fn save_board(app: AppHandle, board: Board) -> Result<(), String> {
-    save(&app, BOARD, &board)
+pub fn list_topics(app: AppHandle) -> Result<TopicList, String> {
+    let mut list = TopicList { topics: Vec::new(), problems: Vec::new() };
+    let dir = data_file(&app, TOPICS)?;
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(list),
+        Err(e) => return Err(format!("{}: {e}", dir.display())),
+    };
+    for path in entries.flatten().map(|entry| entry.path()) {
+        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+        let Some(id) = name.strip_suffix(".json").filter(|id| is_topic_id(id)) else { continue };
+        match load::<Topic>(&path) {
+            Ok(Loaded { data: Some(topic), .. }) => list.topics.push(Summary {
+                id: id.to_string(),
+                title: topic.title,
+                answers: topic.talk.map_or(0, |talk| talk.turns.len()),
+                modified: modified_millis(&path).unwrap_or_default(),
+            }),
+            Ok(Loaded { kept, .. }) => list.problems.extend(kept.map(unreadable)),
+            Err(e) => list.problems.push(format!("주제를 열지 못했습니다. {e}")),
+        }
+    }
+    list.topics.sort_by_key(|topic| Reverse(topic.modified));
+    Ok(list)
+}
+
+#[tauri::command(async)]
+pub fn load_topic(app: AppHandle, id: String) -> Result<Topic, String> {
+    let path = topic_file(&app, &id)?;
+    let Loaded { data, kept } = load(&path)?;
+    data.ok_or_else(|| match kept {
+        Some(kept) => unreadable(kept),
+        None => format!("주제 파일이 없습니다. {}", path.display()),
+    })
+}
+
+#[tauri::command(async)]
+pub fn save_topic(app: AppHandle, id: String, topic: Topic) -> Result<(), String> {
+    save(&topic_file(&app, &id)?, &topic)
 }
 
 #[tauri::command(async)]
 pub fn load_settings(app: AppHandle) -> Result<Loaded<Settings>, String> {
-    load(&app, SETTINGS)
+    load(&data_file(&app, SETTINGS)?)
 }
 
 #[tauri::command(async)]
 pub fn save_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
-    save(&app, SETTINGS, &settings)
+    save(&data_file(&app, SETTINGS)?, &settings)
 }
 
 fn data_file(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
@@ -107,10 +222,30 @@ fn data_file(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
     Ok(dir.join(name))
 }
 
-/// 오류를 돌려주면 원본이 제자리에 있다는 뜻이므로, 부른 쪽은 그 파일에 저장하면 안 된다.
-fn load<T: DeserializeOwned>(app: &AppHandle, name: &str) -> Result<Loaded<T>, String> {
-    let path = data_file(app, name)?;
-    let bytes = match fs::read(&path) {
+fn topic_file(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
+    if !is_topic_id(id) {
+        return Err(format!("주제 번호가 올바르지 않습니다. {id}"));
+    }
+    Ok(data_file(app, TOPICS)?.join(format!("{id}.json")))
+}
+
+/// 번호가 파일 이름이 되므로 폴더를 벗어날 글자를 막는다. 점이 없어 따로 보존한 파일도 걸러진다.
+fn is_topic_id(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+fn unreadable(kept: String) -> String {
+    format!("주제 하나를 읽을 수 없어 따로 보존했습니다. {kept}")
+}
+
+fn modified_millis(path: &Path) -> std::io::Result<u64> {
+    let modified = fs::metadata(path)?.modified()?;
+    Ok(modified.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64)
+}
+
+/// 읽을 수 없는 내용이면 덮어쓰지 않도록 이름을 바꿔 보존한다.
+fn load<T: DeserializeOwned>(path: &Path) -> Result<Loaded<T>, String> {
+    let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == ErrorKind::NotFound => {
             return Ok(Loaded { data: None, kept: None })
@@ -120,7 +255,7 @@ fn load<T: DeserializeOwned>(app: &AppHandle, name: &str) -> Result<Loaded<T>, S
     match serde_json::from_slice(&bytes) {
         Ok(data) => Ok(Loaded { data: Some(data), kept: None }),
         Err(_) => {
-            let kept = keep_aside(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let kept = keep_aside(path).map_err(|e| format!("{}: {e}", path.display()))?;
             Ok(Loaded { data: None, kept: Some(kept.display().to_string()) })
         }
     }
@@ -137,8 +272,7 @@ fn keep_aside(path: &Path) -> std::io::Result<PathBuf> {
 }
 
 /// 임시 파일에 다 쓴 뒤 바꿔치기해, 쓰다가 꺼져도 이전 파일이 온전히 남는다.
-fn save(app: &AppHandle, name: &str, data: &impl Serialize) -> Result<(), String> {
-    let path = data_file(app, name)?;
+fn save(path: &Path, data: &impl Serialize) -> Result<(), String> {
     let write = || -> std::io::Result<()> {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
@@ -147,7 +281,7 @@ fn save(app: &AppHandle, name: &str, data: &impl Serialize) -> Result<(), String
         let mut file = File::create(&temp)?;
         file.write_all(&serde_json::to_vec_pretty(data)?)?;
         file.sync_all()?;
-        fs::rename(&temp, &path)
+        fs::rename(&temp, path)
     };
     write().map_err(|e| format!("{}: {e}", path.display()))
 }

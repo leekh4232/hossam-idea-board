@@ -1,20 +1,56 @@
-//! 이 컴퓨터의 Claude Code나 Codex를 한 번 불러 글을 묶는다. 옵션의 근거는 tools/measure-ai/README.md에 있다.
+//! 이 컴퓨터의 Claude Code나 Codex를 한 번 불러 글을 묶거나 다음 질문을 받는다. 옵션의 근거는 tools/measure-ai/README.md에 있다.
 
-use serde::{Deserialize, Serialize};
+use crate::store::{Ask, Choice};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 use std::ffi::OsString;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 
-const PROMPT: &str = include_str!("../../tools/measure-ai/prompt.md");
-const SCHEMA: &str = include_str!("../../tools/measure-ai/schema.json");
-const TIMEOUT: Duration = Duration::from_secs(30);
+/// AI에 맡기는 일 한 가지. 모델, 제한 시간, 지시문은 여기서만 바꾼다.
+struct Job {
+    prompt: &'static str,
+    schema: &'static str,
+    schema_file: &'static str,
+    /// Claude Code에만 넘긴다. Codex에는 이 자리가 없다.
+    system_prompt: &'static str,
+    claude_model: &'static str,
+    codex_model: &'static str,
+    timeout: Duration,
+}
+
+const GROUPING: Job = Job {
+    prompt: include_str!("../../tools/measure-ai/prompt.md"),
+    schema: include_str!("../../tools/measure-ai/schema.json"),
+    schema_file: "grouping-schema.json",
+    system_prompt: "너는 짧은 글을 주제별로 묶는 분류기다.",
+    claude_model: "claude-haiku-5-5",
+    codex_model: "gpt-6-luna",
+    timeout: Duration::from_secs(30),
+};
+
+const TALK: Job = Job {
+    prompt: include_str!("../../tools/measure-talk/prompt.md"),
+    schema: include_str!("../../tools/measure-talk/schema.json"),
+    schema_file: "talk-schema.json",
+    system_prompt: "너는 사용자의 생각을 질문으로 끌어내는 대화 상대다.",
+    claude_model: "claude-sonnet-5-6",
+    codex_model: "gpt-6.2-sol",
+    timeout: Duration::from_secs(30),
+};
+/// 대화에서 함께 보낼 앞의 문답과 넘긴 질문의 개수. 방금 한 답은 세지 않는다.
+const TALK_RECENT: usize = 5;
+
+/// 이 번호까지의 호출은 멈춘다. 번호는 화면이 커지는 순서로 붙이므로, 멈추라는 말이 호출보다 먼저 닿아도 된다.
+static STOPPED: AtomicU64 = AtomicU64::new(0);
+static RUNNING: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub enum Ai {
@@ -56,12 +92,150 @@ pub fn installed_ais(app: AppHandle) -> Installed {
     }
 }
 
-/// request는 화면이 만든 {"groups": [...], "new_items": [...]}다. 실패하면 화면에 보일 까닭을 돌려준다.
+#[derive(Deserialize)]
+struct NotesForGroup {
+    group_id: String,
+    notes: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct NotesForNewGroup {
+    name: String,
+    notes: Vec<String>,
+}
+
+/// tools/measure-talk/schema.json의 형식.
+#[derive(Deserialize)]
+struct RawTalkAnswer {
+    to_existing: Vec<NotesForGroup>,
+    new_groups: Vec<NotesForNewGroup>,
+    #[serde(flatten)]
+    ask: Ask,
+}
+
+/// 보드에 붙일 글. group_id와 name 가운데 하나만 있다.
+#[derive(Serialize)]
+struct TalkNote {
+    group_id: Option<String>,
+    name: Option<String>,
+    text: String,
+}
+
+#[derive(Serialize)]
+pub struct TalkAnswer {
+    notes: Vec<TalkNote>,
+    ask: Ask,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+enum FailKind {
+    Limit,
+    Other,
+}
+
+/// text는 화면에 그대로 보일 까닭이다.
+#[derive(Serialize)]
+pub struct Failure {
+    kind: FailKind,
+    text: String,
+}
+
+impl From<String> for Failure {
+    fn from(text: String) -> Self {
+        Failure { kind: FailKind::Other, text }
+    }
+}
+
+/// request는 화면이 만든 {"groups": [...], "new_items": [...]}다.
 #[tauri::command]
-pub async fn ask_ai(app: AppHandle, ai: Ai, request: Value) -> Result<Answer, String> {
-    tauri::async_runtime::spawn_blocking(move || ask(&app, ai, &request))
-        .await
-        .map_err(|e| e.to_string())?
+pub async fn ask_ai(app: AppHandle, ai: Ai, call: u64, request: Value) -> Result<Answer, Failure> {
+    let mut answer: Answer = ask(app, &GROUPING, ai, call, request).await?;
+    for group in &mut answer.new_groups {
+        group.name = tidy(&group.name, 40);
+    }
+    Ok(answer)
+}
+
+/// request의 형식은 DESIGN.md의 「대화에서 AI와 주고받는 형식」에 있다.
+#[tauri::command]
+pub async fn ask_talk(
+    app: AppHandle,
+    ai: Ai,
+    call: u64,
+    mut request: Value,
+) -> Result<TalkAnswer, Failure> {
+    for key in ["recent_turns", "skipped_questions"] {
+        if let Some(list) = request[key].as_array_mut() {
+            list.drain(..list.len().saturating_sub(TALK_RECENT));
+        }
+    }
+    let answered = !request["latest"].is_null();
+    let raw = ask(app, &TALK, ai, call, request).await?;
+    let answer = tidy_talk(raw, answered);
+    if answer.ask.question.is_empty() {
+        return Err(format!("{}가 다음 질문을 주지 않았습니다.", ai.label()).into());
+    }
+    Ok(answer)
+}
+
+#[tauri::command]
+pub fn stop_ai(call: u64) {
+    STOPPED.fetch_max(call, Ordering::SeqCst);
+}
+
+/// 앱을 끌 때 부른다. CLI는 따로 떼어 실행하므로 끝내지 않으면 앱이 꺼진 뒤에도 남는다.
+pub fn stop_all() {
+    stop_ai(u64::MAX);
+    let started = Instant::now();
+    while RUNNING.load(Ordering::SeqCst) > 0 && started.elapsed() < Duration::from_secs(1) {
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// 한 줄로 만들고 너무 길면 자른다.
+fn tidy(text: &str, max: usize) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= max {
+        return line;
+    }
+    line.chars().take(max - 1).chain(['…']).collect()
+}
+
+fn tidy_list(texts: Vec<String>, count: usize) -> Vec<String> {
+    let filled = texts.iter().map(|text| tidy(text, 200)).filter(|text| !text.is_empty());
+    filled.take(count).collect()
+}
+
+/// 지시문의 약속보다 많거나 긴 것만 잘라 쓴다. 모자란 것은 그대로 둔다.
+fn tidy_talk(raw: RawTalkAnswer, answered: bool) -> TalkAnswer {
+    let existing = raw.to_existing.into_iter().map(|g| (Some(g.group_id), None, g.notes));
+    let new = raw.new_groups.into_iter().map(|g| (None, Some(tidy(&g.name, 40)), g.notes));
+    let notes = existing
+        .chain(new)
+        .flat_map(|(group_id, name, notes)| {
+            tidy_list(notes, 5).into_iter().map(move |text| TalkNote {
+                group_id: group_id.clone(),
+                name: name.clone(),
+                text,
+            })
+        })
+        // 새 답이 없으면 붙일 글도 되짚는 말도 있을 수 없다.
+        .take(if answered { 5 } else { 0 })
+        .collect();
+    let others = raw.ask.others.into_iter().map(|other| Choice {
+        question: tidy(&other.question, 300),
+        hints: tidy_list(other.hints, 3),
+    });
+    TalkAnswer {
+        notes,
+        ask: Ask {
+            reflect: if answered { tidy(&raw.ask.reflect, 300) } else { String::new() },
+            question: tidy(&raw.ask.question, 300),
+            hints: tidy_list(raw.ask.hints, 3),
+            others: others.filter(|other| !other.question.is_empty()).take(3).collect(),
+        },
+    }
 }
 
 impl Ai {
@@ -87,23 +261,42 @@ impl Ai {
     }
 }
 
-fn ask(app: &AppHandle, ai: Ai, request: &Value) -> Result<Answer, String> {
+async fn ask<T: DeserializeOwned + Send + 'static>(
+    app: AppHandle,
+    job: &'static Job,
+    ai: Ai,
+    call: u64,
+    request: Value,
+) -> Result<T, Failure> {
+    tauri::async_runtime::spawn_blocking(move || ask_and_wait(&app, job, ai, call, &request))
+        .await
+        .map_err(|e| Failure::from(e.to_string()))?
+}
+
+fn ask_and_wait<T: DeserializeOwned>(
+    app: &AppHandle,
+    job: &Job,
+    ai: Ai,
+    call: u64,
+    request: &Value,
+) -> Result<T, Failure> {
     let dirs = search_dirs(app);
     let program = find_program(&dirs, ai.program())
         .ok_or_else(|| format!("이 컴퓨터에서 {}를 찾지 못했습니다.", ai.label()))?;
     let cache = app.path().app_cache_dir().map_err(|e| e.to_string())?;
     let mut command = Command::new(program);
-    prepare(&mut command, ai, &cache)
+    prepare(&mut command, job, ai, &cache)
         .map_err(|e| format!("AI를 부를 준비를 하지 못했습니다. {e}"))?;
     keep_only_basic_env(&mut command, &dirs);
 
-    let output = run(command, format!("{PROMPT}{request}")).map_err(|e| match e {
+    let output = run(command, format!("{}{request}", job.prompt), job.timeout, call).map_err(|e| match e {
         RunError::Start(e) => format!("{}를 실행하지 못했습니다. {e}", ai.label()),
         RunError::Timeout => format!(
             "{}의 답이 {}초 안에 오지 않았습니다.",
             ai.label(),
-            TIMEOUT.as_secs()
+            job.timeout.as_secs()
         ),
+        RunError::Stopped => "기다리기를 멈췄습니다.".to_string(),
     })?;
     let answer = match ai {
         Ai::Claude => read_claude(&output.stdout),
@@ -117,18 +310,18 @@ fn ask(app: &AppHandle, ai: Ai, request: &Value) -> Result<Answer, String> {
 }
 
 /// 빈 폴더에서 부르고, 파일 읽기와 명령 실행을 주지 않으며, 전역 지침과 훅이 끼어들지 않게 한다.
-fn prepare(command: &mut Command, ai: Ai, cache: &Path) -> std::io::Result<()> {
+fn prepare(command: &mut Command, job: &Job, ai: Ai, cache: &Path) -> std::io::Result<()> {
     let empty_dir = cache.join("empty");
     fs::create_dir_all(&empty_dir)?;
     command.current_dir(empty_dir);
     match ai {
         Ai::Claude => {
-            let schema: Value = serde_json::from_str(SCHEMA)?;
+            let schema: Value = serde_json::from_str(job.schema)?;
             command
-                .args(["-p", "--model", "claude-haiku-5-5", "--effort", "low"])
+                .args(["-p", "--model", job.claude_model, "--effort", "low"])
                 .args(["--safe-mode", "--strict-mcp-config", "--disable-slash-commands"])
                 .args(["--tools", ""])
-                .args(["--system-prompt", "너는 짧은 글을 주제별로 묶는 분류기다."])
+                .args(["--system-prompt", job.system_prompt])
                 .args(["--no-session-persistence", "--output-format", "json"])
                 .arg("--json-schema")
                 .arg(schema.to_string())
@@ -136,9 +329,9 @@ fn prepare(command: &mut Command, ai: Ai, cache: &Path) -> std::io::Result<()> {
                 .env("MAX_STRUCTURED_OUTPUT_RETRIES", "1");
         }
         Ai::Codex => {
-            let schema_file = cache.join("schema.json");
-            fs::write(&schema_file, SCHEMA)?;
-            command.args(["exec", "--model", "gpt-6-luna"]);
+            let schema_file = cache.join(job.schema_file);
+            fs::write(&schema_file, job.schema)?;
+            command.args(["exec", "--model", job.codex_model]);
             // 값에 따옴표를 쓰지 않는다. 윈도우의 codex.cmd에 넘길 때 따옴표가 깨질 수 있다.
             for setting in [
                 "model_reasoning_effort=low",
@@ -240,9 +433,15 @@ struct Output {
 enum RunError {
     Start(std::io::Error),
     Timeout,
+    Stopped,
 }
 
-fn run(mut command: Command, input: String) -> Result<Output, RunError> {
+fn run(
+    mut command: Command,
+    input: String,
+    timeout: Duration,
+    call: u64,
+) -> Result<Output, RunError> {
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -256,17 +455,10 @@ fn run(mut command: Command, input: String) -> Result<Output, RunError> {
     let stdout = read_in_background(child.stdout.take());
     let stderr = read_in_background(child.stderr.take());
 
-    let started = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait().map_err(RunError::Start)? {
-            break status;
-        }
-        if started.elapsed() > TIMEOUT {
-            kill_tree(&mut child);
-            return Err(RunError::Timeout);
-        }
-        thread::sleep(Duration::from_millis(50));
-    };
+    RUNNING.fetch_add(1, Ordering::SeqCst);
+    let ended = wait(&mut child, timeout, call);
+    RUNNING.fetch_sub(1, Ordering::SeqCst);
+    let status = ended?;
     // 하위 프로세스가 출력 통로를 쥐고 있어도 끝없이 기다리지 않는다.
     let collect = |from: Receiver<String>| {
         from.recv_timeout(Duration::from_secs(2)).unwrap_or_default()
@@ -276,6 +468,21 @@ fn run(mut command: Command, input: String) -> Result<Output, RunError> {
         stdout: collect(stdout),
         stderr: collect(stderr),
     })
+}
+
+fn wait(child: &mut Child, timeout: Duration, call: u64) -> Result<ExitStatus, RunError> {
+    let started = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().map_err(RunError::Start)? {
+            return Ok(status);
+        }
+        let stopped = STOPPED.load(Ordering::SeqCst) >= call;
+        if stopped || started.elapsed() > timeout {
+            kill_tree(child);
+            return Err(if stopped { RunError::Stopped } else { RunError::Timeout });
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
 }
 
 fn read_in_background(source: Option<impl Read + Send + 'static>) -> Receiver<String> {
@@ -322,16 +529,16 @@ fn kill_tree(child: &mut Child) {
 }
 
 /// 실패하면 까닭을 가릴 원문을 돌려준다.
-fn read_claude(stdout: &str) -> Result<Answer, String> {
+fn read_claude<T: DeserializeOwned>(stdout: &str) -> Result<T, String> {
     let result: Value = serde_json::from_str(stdout).map_err(|_| stdout.to_string())?;
     let detail = || result["result"].as_str().or(result["subtype"].as_str()).unwrap_or_default();
     if result["is_error"] == true {
         return Err(detail().to_string());
     }
-    Answer::deserialize(&result["structured_output"]).map_err(|_| detail().to_string())
+    T::deserialize(&result["structured_output"]).map_err(|_| detail().to_string())
 }
 
-fn read_codex(stdout: &str) -> Result<Answer, String> {
+fn read_codex<T: DeserializeOwned>(stdout: &str) -> Result<T, String> {
     let mut answer = Err(String::new());
     for event in stdout.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()) {
         let item = &event["item"];
@@ -347,18 +554,18 @@ fn read_codex(stdout: &str) -> Result<Answer, String> {
 }
 
 /// CLI는 까닭을 답(detail) 대신 표준 오류의 마지막 줄에만 적기도 한다.
-fn explain(ai: Ai, detail: &str, stderr: &str) -> String {
+fn explain(ai: Ai, detail: &str, stderr: &str) -> Failure {
     let lower = format!("{detail}\n{stderr}").to_lowercase();
     let has = |words: &[&str]| words.iter().any(|word| lower.contains(word));
     let label = ai.label();
     if has(&["not logged in", "please run /login", "codex login", "401", "unauthorized", "authentication"]) {
-        format!("{label}에 로그인되어 있지 않습니다. 터미널에서 {}을 실행해 주세요.", ai.login_command())
+        format!("{label}에 로그인되어 있지 않습니다. 터미널에서 {}을 실행해 주세요.", ai.login_command()).into()
     } else if has(&["usage limit", "rate limit", "hit your limit", "limit reached", "429"]) {
-        format!("{label}의 사용 한도에 도달했습니다.")
+        Failure { kind: FailKind::Limit, text: format!("{label}의 사용 한도에 도달했습니다.") }
     } else {
         let filled = |line: &&str| !line.trim().is_empty();
         let line = detail.lines().find(filled).or(stderr.lines().rfind(filled));
         let short: String = line.unwrap_or("까닭을 알 수 없음").trim().chars().take(160).collect();
-        format!("{label}가 정해진 답을 주지 않았습니다. ({short})")
+        format!("{label}가 정해진 답을 주지 않았습니다. ({short})").into()
     }
 }

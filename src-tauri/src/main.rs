@@ -18,15 +18,24 @@ fn main() {
     let builder = builder.menu(mac_menu);
     builder
         .invoke_handler(tauri::generate_handler![
-            store::load_board,
-            store::save_board,
+            store::move_old_board,
+            store::list_topics,
+            store::load_topic,
+            store::save_topic,
             store::load_settings,
             store::save_settings,
             ai::installed_ais,
             ai::ask_ai,
+            ai::ask_talk,
+            ai::stop_ai,
         ])
-        .run(tauri::generate_context!())
-        .expect("앱을 시작하지 못함");
+        .build(tauri::generate_context!())
+        .expect("앱을 시작하지 못함")
+        .run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                ai::stop_all();
+            }
+        });
 }
 
 /// 기본 메뉴에서 실행 취소만 뺀다. 메뉴에 있으면 ⌘Z가 화면에 닿지 않아 보드를 되돌릴 수 없다.

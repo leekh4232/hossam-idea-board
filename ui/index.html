@@ -7,9 +7,11 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<main class="app" id="app" data-skin="studio">
+<main class="app" id="app" data-skin="studio" data-way="talk" data-stage="start">
   <header class="top">
+    <button class="tb" data-pop="boards" aria-expanded="false" title="주제 목록" aria-label="주제 목록"><svg class="ic" viewBox="0 0 20 20"><path d="M3 5h14M3 10h14M3 15h9"/></svg></button>
     <input class="title" id="title" aria-label="보드 이름" spellcheck="false">
+    <div class="seg way" role="group" aria-label="적는 방식"><button id="wTalk" aria-pressed="true">대화하기</button><button id="wWrite" aria-pressed="false">바로 적기</button></div>
     <div class="right">
       <button class="tb" id="undo" title="되돌리기 (⌘Z, Ctrl+Z)" aria-label="되돌리기"><svg class="ic" viewBox="0 0 20 20"><path d="M4 8h8a4.5 4.5 0 0 1 0 9H8M4 8l4-4M4 8l4 4"/></svg></button>
       <button class="tb" id="again" title="전체를 다시 묶기" aria-label="다시 묶기"><svg class="ic" viewBox="0 0 20 20"><path d="M16.5 8A7 7 0 0 0 4 6.500M3.500 12A7 7 0 0 0 16 13.500M4 3v3.500h3.500M16 17v-3.500h-3.500"/></svg><span class="lb">다시 묶기</span></button>
@@ -23,20 +25,28 @@
     <div class="zoom"><button id="zOut" aria-label="축소"><svg class="ic" viewBox="0 0 20 20"><path d="M5 10h10"/></svg></button><button class="pct" id="zPct" title="화면에 맞추기">100%</button><button id="zIn" aria-label="확대"><svg class="ic" viewBox="0 0 20 20"><path d="M5 10h10M10 5v10"/></svg></button></div>
   </section>
 
+  <section class="talk" id="talk" aria-label="대화">
+    <div class="log" id="log"></div>
+    <section class="now" id="now"></section>
+    <div class="compose" id="compose"><div class="box"><textarea id="ans" rows="1" aria-label="답" spellcheck="false"></textarea><div class="row"><button class="btn" id="hint" aria-expanded="false">예시 보기</button><button class="btn" id="other">다른 질문</button><button class="btn main" id="send" disabled>답하기</button></div></div></div>
+    <div class="foot" id="foot"></div>
+  </section>
+
   <div class="dock" id="dock">
     <div class="tray" id="tray" hidden><div class="tray-h" id="trayH"></div><div class="chips" id="chips"></div></div>
-    <div class="line"><input id="inp" aria-label="아이디어 입력" autocomplete="off" spellcheck="false" placeholder="생각나는 대로 적고 Enter"><button class="go" id="go" disabled>정리하기</button></div>
+    <div class="line" id="line"><input id="inp" aria-label="아이디어 입력" autocomplete="off" spellcheck="false" placeholder="생각나는 대로 적고 Enter"><button class="go" id="go" disabled>정리하기</button></div>
   </div>
 
+  <aside class="pop" id="pop-boards" hidden aria-label="주제 목록"><h2>주제</h2><button class="small" id="newBoard">새 주제 시작</button><div class="files" id="boards"></div></aside>
   <aside class="pop" id="pop-set" hidden aria-label="설정"><h2>설정</h2>
-    <h3>AI가 정리하는 때</h3>
+    <h3>바로 적은 글을 AI가 정리하는 때</h3>
     <label class="opt"><input type="radio" name="when" value="auto" checked><span>입력을 멈추면 모아서<small>3초 동안 새 글이 없으면 한꺼번에 정리</small></span></label>
     <label class="opt"><input type="radio" name="when" value="button"><span>「정리하기」를 누를 때만<small>AI 사용량이 가장 적음</small></span></label>
     <label class="opt"><input type="radio" name="when" value="each"><span>한 줄 넣을 때마다<small>바로 묶이지만 AI 사용량이 가장 많음</small></span></label>
     <h3>연결할 AI</h3>
     <label class="opt"><input type="radio" name="ai" value="Claude Code" checked><span>Claude Code<small id="has-claude"></small></span></label>
     <label class="opt"><input type="radio" name="ai" value="Codex"><span>Codex<small id="has-codex"></small></span></label>
-    <p>입력한 글은 고른 AI 회사의 서버로 전송됩니다. 직접 옮긴 글과 직접 지은 이름은 AI가 바꾸지 않습니다.</p>
+    <p>바로 적은 글과 대화의 답은 고른 AI 회사의 서버로 전송됩니다. 직접 옮긴 글과 직접 지은 이름은 AI가 바꾸지 않습니다.</p>
   </aside>
   <div class="toast" id="toast" hidden></div>
   <div class="sr" id="live" aria-live="polite"></div>

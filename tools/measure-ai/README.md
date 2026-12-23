@@ -19,8 +19,8 @@ python3 tools/measure-ai/measure.py
 
 - `samples.json`: AI에 보내는 글 30개와 추가할 글 5개. 동네 책방을 여는 상황으로 새로 지은 글
 - `expected.json`: 사람이 기대하는 묶음. AI에 보내지 않으며, 값이 둘인 글은 애매한 글
-- `prompt.md`: 두 AI에 똑같이 보내는 지시문
-- `schema.json`: 답의 형식
+- `prompt.md`: 두 AI에 똑같이 보내는 지시문. 앱도 이 파일을 빌드할 때 넣음
+- `schema.json`: 답의 형식. 앱도 이 파일을 빌드할 때 넣음
 
 ## 답의 형식
 

@@ -1,5 +1,6 @@
 //! 이 컴퓨터의 Claude Code나 Codex를 한 번 불러 글을 묶거나 다음 질문을 받는다. 옵션의 근거는 tools/measure-ai/README.md에 있다.
 
+use crate::digest::{DIGESTING, MERGING};
 use crate::evidence::{self, Budget, Chosen, Passage};
 use crate::make::MAKING;
 use crate::source;
@@ -58,8 +59,8 @@ const MATERIAL_PROMPT: &str = include_str!("material-prompt.md");
 /// 보내지 않는 자료를 근거로 한 질문의 자리에 넣는 말. 하나라도 넣었으면 그 지시문을 덧붙인다.
 const WITHHELD: &str = "(보내지 않는 자료를 근거로 한 질문)";
 const WITHHELD_PROMPT: &str = include_str!("withheld-prompt.md");
-/// 대화에서 한 번에 보낼 발췌의 양.
-const TALK_MATERIAL: Budget = Budget { chars: 8000, pieces: 12 };
+/// 대화에서, 그리고 가져온 대화를 정리할 때 한 번에 보낼 발췌의 양.
+pub const TALK_MATERIAL: Budget = Budget { chars: 8000, pieces: 12 };
 /// 자료를 보낼 때의 대화. 답 형식에 질문마다 근거의 번호(basis)를 더한 것만 다르다.
 static TALK_WITH_MATERIAL: LazyLock<Job> = LazyLock::new(|| {
     let mut schema: Value = serde_json::from_str(TALK.schema).unwrap();
@@ -286,7 +287,7 @@ pub fn stop_all() {
 
 /// 이 앱이나 측정 도구가 AI에 보낸 글이면 true다.
 pub fn is_own_prompt(text: &str) -> bool {
-    [GROUPING, TALK, MAKING].iter().any(|job| {
+    [GROUPING, TALK, MAKING, DIGESTING, MERGING].iter().any(|job| {
         let first_line = job.prompt.lines().next().unwrap_or(job.prompt);
         text.trim_start().starts_with(first_line)
     })

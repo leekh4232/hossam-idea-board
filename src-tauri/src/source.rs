@@ -6,6 +6,7 @@
 
 use crate::ai::Ai;
 use crate::chat::{Head, Listing, Service, Wanted};
+use crate::digest::DIGESTS;
 use crate::evidence::Passage;
 use crate::past::hide_secrets;
 use crate::read::{self, Kind, Reading, Who};
@@ -317,9 +318,17 @@ pub fn allowed(app: &AppHandle, topic: &str, ai: Ai) -> Result<Vec<Passage>, Str
     Ok(passages)
 }
 
-/// 사본만 지운다. 원본, 대화, 보드는 그대로다.
+/// 가져온 대화 하나에서 고른 발화. ai가 있으면 그 AI로 보내도 된다고 확인한 것만 준다. 참조를 중단했으면 비어 있다.
+pub fn chat_passages(app: &AppHandle, topic: &str, id: &str, ai: Option<Ai>) -> Result<Vec<Passage>, String> {
+    let chat = load(&source_file(app, topic, id)?)?;
+    let sent = chat.pieces.iter().filter(|piece| chat.using && piece.picked && ai.is_none_or(|ai| piece.allowed.contains(&ai)));
+    Ok(sent.map(|piece| chat.passage(piece)).collect())
+}
+
+/// 사본만 지운다. 원본, 대화, 보드는 그대로다. 가져온 대화이면 그 정리도 지운다.
 #[tauri::command(async)]
 pub fn delete_source(app: AppHandle, topic: String, id: String) -> Result<(), String> {
+    store::remove_kept(&store::kept_file(&app, DIGESTS, &topic, &id)?)?;
     store::remove_kept(&source_file(&app, &topic, &id)?)
 }
 
@@ -397,7 +406,7 @@ fn source_file(app: &AppHandle, topic: &str, id: &str) -> Result<PathBuf, String
     store::kept_file(app, SOURCES, topic, id)
 }
 
-fn now_millis() -> u64 {
+pub fn now_millis() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
 }
 

@@ -167,6 +167,7 @@ const COMMANDS = {
     const sections = raw.sections.slice(0, 20).map(s => ({ heading: tidy(s.heading, 80), style: s.style, items: clean(s.items, 12), notes: clean(s.notes, 4) }));
     return { title: tidy(raw.title, 80), sections: sections.filter(s => s.items.length) };
   }),
+  list_digests: command({ topic: text }, function ({ topic }) { return { items: this.kept('digests', topic), problems: [] }; }),
   list_drafts: command({ topic: text }, function ({ topic }) { return { items: this.kept('drafts', topic), problems: [] }; }),
   save_draft: command({ topic: text, draft: Draft }, function ({ topic, draft }) { this.put(this.file('drafts', topic, draft.id), draft); }),
   delete_draft: command({ topic: text, id: text }, function ({ topic, id }) { this.disk.delete(this.file('drafts', topic, id)); }),
@@ -209,5 +210,5 @@ const COMMANDS = {
   },
 };
 // 이 흐름에서 쓰지 않아 대역에 없는 명령
-const LEFT_OUT = ['ask_ai', 'fetch_source', 'reread_source', 'delete_source', 'pick_chat', 'read_chat', 'paste_chat'];
+const LEFT_OUT = ['ask_ai', 'fetch_source', 'reread_source', 'delete_source', 'pick_chat', 'read_chat', 'paste_chat', 'plan_digest', 'run_digest'];
 module.exports = { Standin, SHAPES, COMMANDS, LEFT_OUT, WITHHELD, ROOT, read };

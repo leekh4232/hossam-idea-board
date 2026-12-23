@@ -2,6 +2,7 @@
 
 mod ai;
 mod chat;
+mod digest;
 mod evidence;
 mod export;
 mod make;
@@ -45,6 +46,9 @@ fn main() {
             ai::stop_ai,
             past::find_past,
             past::stop_past,
+            digest::plan_digest,
+            digest::run_digest,
+            digest::list_digests,
             export::pick_export,
             export::write_export,
             make::make_draft,

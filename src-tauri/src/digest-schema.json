@@ -1,0 +1,26 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["items"],
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sort", "text", "basis"],
+        "properties": {
+          "sort": {
+            "type": "string",
+            "enum": ["idea", "decision", "suggestion", "question"]
+          },
+          "text": { "type": "string" },
+          "basis": {
+            "type": "array",
+            "items": { "type": "integer" }
+          }
+        }
+      }
+    }
+  }
+}

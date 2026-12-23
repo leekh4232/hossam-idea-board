@@ -8,7 +8,7 @@ const EDIT_MAX = 4000;  // 발췌 하나가 한 번에 보낼 양(ai.rs의 TALK_
 const PIECE_KIND = { text: '', note: '설명', code: '코드', output: '출력' };
 const FORMATS = 'MD, TXT, ipynb, PDF, docx';
 let sources = [];
-// 지금 보는 면. name: list, paste, detail(발췌 고르기), diff(갱신한 것과 견주기), send(보낼 내용 확인). make.js의 make(만들기), draft(편집본). chat.js의 chats(가져온 대화), bundle(묶음의 목록)
+// 지금 보는 면. name: list, paste, detail(발췌 고르기), diff(갱신한 것과 견주기), send(보낼 내용 확인). make.js의 make(만들기), draft(편집본). chat.js의 chats(가져온 대화), bundle(묶음의 목록), plan(정리로 보낼 내용), digest(정리)
 let panel = { name: 'list' };
 // 자료를 읽거나 저장하는 동안의 안내. 그만두면 번호가 바뀌어 늦게 온 결과를 버린다.
 let working = '', workRun = 0, workStop = null;
@@ -54,12 +54,15 @@ const toList = () => go({ name: 'list' });
 
 async function showSources() {
   const topic = cur;
-  stopWork(); sources = []; resetMaking(); panel = { name: 'list' }; sourceError = null; renderSheet();
+  stopWork(); sources = []; digests = new Map(); resetMaking(); panel = { name: 'list' }; sourceError = null; renderSheet();
   try {
     const list = await invoke('list_sources', { topic });
     if (cur !== topic) return;
     sources = list.items;
-    if (list.problems.length) say(list.problems.join(' '), 15000);
+    const kept = await invoke('list_digests', { topic }), problems = [...list.problems, ...kept.problems];
+    if (cur !== topic) return;
+    digests = new Map(kept.items.map(d => [d.id, d]));
+    if (problems.length) say(problems.join(' '), 15000);
   } catch (e) { if (cur === topic) say(`자료를 읽지 못했습니다. ${e}`, 15000); }
   renderSheet();
 }
@@ -115,7 +118,7 @@ function holdEditor() {
 async function confirmPieces() {
   if (holdEditor()) return;
   const kept = await keep(panel.source);
-  if (kept && kept.chat) { toChats(); say(`발화 ${pickedOf(kept).length}개를 보관했습니다. 아직 보내지 않았습니다`); }
+  if (kept && kept.chat) { if (kept.using && pickedOf(kept).length) toPlan(kept); else toChats(); say(`발화 ${pickedOf(kept).length}개를 보관했습니다. 아직 보내지 않았습니다`); }
   else if (kept) { toList(); say(`발췌 ${pickedOf(kept).length}개를 보관했습니다` + (unconfirmed() ? '. 질문에 쓰려면 「보낼 내용 확인」을 눌러 주세요' : ''), 6000); }
 }
 async function toggleUsing(source) {
@@ -127,14 +130,19 @@ async function removeSource(source) {
   const topic = cur;
   const done = await work('사본을 지우는 중', false, async () => { await invoke('delete_source', { topic, id: source.id }); return true; });
   if (!done) return;
-  sources = sources.filter(s => s.id !== source.id); renderSheet();
-  say(source.chat ? '가져온 대화를 지웠습니다. 원본은 그대로입니다' : '사본을 지웠습니다. 원본과 보드, 화면의 대화는 그대로이고, 이 자료를 근거로 한 앞의 질문은 문장을 빼고 보냅니다', 8000);
+  sources = sources.filter(s => s.id !== source.id); digests.delete(source.id); renderSheet();
+  say(source.chat ? '가져온 대화와 그 정리를 지웠습니다. 원본은 그대로입니다' : '사본을 지웠습니다. 원본과 보드, 화면의 대화는 그대로이고, 이 자료를 근거로 한 앞의 질문은 문장을 빼고 보냅니다', 8000);
 }
-// 화면에 보인 발췌만 보내도 된다고 적는다. 질문이 나와 있으면 미루고 자료를 근거로 새로 묻는다.
-async function useSources(ai, seen) {
+const seenOf = s => pickedOf(s).map(p => ({ source: s.id, piece: p.id, name: s.alias, ...placeAndText(p), who: p.who }));
+// 화면에 보인 발췌만 보내도 된다고 적는다. 적었으면 true다.
+async function allowSeen(ai, seen) {
   const topic = cur, allowed = await work('확인한 내용을 적는 중', false, () => invoke('allow_sources', { topic, ai, seen }));
-  if (!allowed) return;
-  sources = allowed;
+  if (allowed) sources = allowed;
+  return !!allowed;
+}
+// 질문이 나와 있으면 미루고 자료를 근거로 새로 묻는다.
+async function useSources(ai, seen) {
+  if (!await allowSeen(ai, seen)) return;
   if (panel.back === 'make') return toMaking();
   toList(); openSheet(false);
   if (talk.status === 'idle') { talk.sourceFirst = true; return say('대화를 시작하면 이 자료를 근거로 묻습니다'); }
@@ -232,18 +240,19 @@ function renderUsingSources() {
 function renderAiInSources() {
   if (!['detail', 'diff', 'paste', 'bundle', 'draft'].includes(panel.name)) renderSheet(); else renderUsingSources();
 }
+function sentEl(piece) {
+  const el = make('article', 'piece'), title = make('header'), { place, text } = placeAndText(piece), sure = isAllowed(piece);
+  title.append(make('b', '', place), ...(piece.who ? [make('i', '', WHO[piece.who])] : []), make('i', sure ? '' : 'edited', sure ? '확인함' : '확인 전')); el.append(title, make('p', 'body', text));
+  return el;
+}
 // back이 make면 확인만 하고 만들기로 돌아간다.
 const toSend = back => go({ name: 'send', back });
 function sendPanel() {
   const ai = conf.ai, used = inUse(), left = unconfirmed(), list = make('div', 'pieces'), foot = make('footer', 'sheet-f'), row = make('div', 'row');
-  const seen = used.flatMap(s => pickedOf(s).map(p => ({ source: s.id, piece: p.id, name: s.alias, ...placeAndText(p) })));
+  const seen = used.flatMap(seenOf);
   for (const s of used) {
     const head = make('div', 'row'); head.append(make('h3', '', s.alias), button('btn', '고르거나 고치기', () => openDetail(s)));
-    list.append(head, ...pickedOf(s).map(p => {
-      const el = make('article', 'piece'), title = make('header'), { place, text } = placeAndText(p);
-      title.append(make('b', '', place), make('i', isAllowed(p) ? '' : 'edited', isAllowed(p) ? '확인함' : '확인 전')); el.append(title, make('p', 'body', text));
-      return el;
-    }));
+    list.append(head, ...pickedOf(s).map(sentEl));
   }
   const fromMake = panel.back === 'make', use = button('btn main', fromMake ? '확인하고 만들기로' : '질문에 활용하기', () => useSources(ai, seen)); use.disabled = !seen.length;
   row.append(use, fromMake ? button('btn', '확인하지 않고 돌아가기', toMaking) : button('btn', '목록으로', toList));
@@ -273,14 +282,14 @@ function listPanel() {
 function sourceEl(source) {
   const el = make('article', 'source'), row = make('div', 'row'), { from, at } = source.origin, picked = pickedOf(source).length;
   const unit = unitOf(source), parts = [`고른 ${unit} ${picked}개 / 전체 ${source.pieces.length}개`, `${conf.ai}로 보내도 된다고 확인한 ${unit} ${pickedOf(source).filter(isAllowed).length}개`, `${dayTime(source.read_at)}에 읽음`];
-  if (source.chat) parts.unshift(chatInfo(source.chat));
+  if (source.chat) parts.unshift(chatInfo(source.chat), digestState(source.id));
   if (!source.using) parts.unshift('참조 중단됨');
   el.append(make('h3', '', source.alias), make('small', '', parts.join(', ')), make('small', '', from === 'paste' ? '붙여 넣은 글' : at));
-  row.append(button('btn', `${unit} 고르기`, () => openDetail(source)));
+  row.append(button('btn', `${unit} 고르기`, () => openDetail(source)), ...(source.chat ? digestButtons(source) : []));
   if (from !== 'paste' && !source.chat) row.append(button('btn', '직접 갱신', () => refresh(source)));
   row.append(button('btn', source.using ? '참조 중단' : '다시 참조', () => toggleUsing(source)));
   if (panel.removing === source.id) {
-    row.append(make('span', 'bad', source.chat ? '사본은 되살릴 수 없습니다.' : '사본은 되살릴 수 없습니다. 이미 나온 질문에 근거로 붙은 발췌는 이 컴퓨터의 대화에 남지만 더 보내지 않습니다.'), button('btn', '지우기', () => { panel.removing = null; removeSource(source); }), button('btn', '취소', () => { panel.removing = null; renderSheet(); }));
+    row.append(make('span', 'bad', source.chat ? '사본과 정리한 결과는 되살릴 수 없습니다.' : '사본은 되살릴 수 없습니다. 이미 나온 질문에 근거로 붙은 발췌는 이 컴퓨터의 대화에 남지만 더 보내지 않습니다.'), button('btn', '지우기', () => { panel.removing = null; removeSource(source); }), button('btn', '취소', () => { panel.removing = null; renderSheet(); }));
   } else row.append(button('btn', '사본 삭제', () => { panel.removing = source.id; renderSheet(); }));
   el.append(row);
   return el;

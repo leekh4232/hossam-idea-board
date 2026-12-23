@@ -1,0 +1,26 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["items", "outdated"],
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["text", "from"],
+        "properties": {
+          "text": { "type": "string" },
+          "from": {
+            "type": "array",
+            "items": { "type": "integer" }
+          }
+        }
+      }
+    },
+    "outdated": {
+      "type": "array",
+      "items": { "type": "integer" }
+    }
+  }
+}

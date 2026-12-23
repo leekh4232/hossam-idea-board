@@ -58,10 +58,28 @@ struct Group {
     items: Vec<Item>,
 }
 
+/// 질문을 만들 때 보낸 발췌 하나. 근거로 든 것이면 그때 보낸 글도 있어, 사본을 지운 뒤에도 뜻이 통한다.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct SentPiece {
+    pub name: String,
+    pub place: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+/// 질문을 만들 때 보낸 자료. kept는 그때 보내도 된다고 확인해 둔 발췌의 전체 개수다.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Material {
+    pub kept: usize,
+    pub sent: Vec<SentPiece>,
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct Choice {
     pub question: String,
     pub hints: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<Material>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -70,6 +88,8 @@ pub struct Ask {
     pub question: String,
     pub hints: Vec<String>,
     pub others: Vec<Choice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<Material>,
     /// 차례를 기다렸다가 묻는 질문의 표시. 지난 작업의 번호이거나, 미뤄 둔 원래 질문이면 "later"다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queued: Option<String>,

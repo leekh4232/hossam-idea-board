@@ -1,0 +1,103 @@
+//! 보내도 된다고 확인한 발췌에서 이번에 보낼 것을 고르고, AI가 근거로 든 번호를 확인한다.
+//! 대화와 만들기가 함께 쓴다. 이 컴퓨터 안에서만 고르며 AI를 부르지 않는다.
+
+use crate::past::topic_terms;
+use crate::store::{Material, SentPiece};
+use serde_json::{json, Value};
+use std::cmp::Reverse;
+
+/// 보낼 발췌 하나. 이름과 위치와 글이 사람이 확인한 그대로다.
+pub struct Passage {
+    pub name: String,
+    pub place: String,
+    pub text: String,
+}
+
+/// 한 번에 보내는 양.
+pub struct Budget {
+    pub chars: usize,
+    pub pieces: usize,
+}
+
+/// 이번에 보낼 발췌. 차례가 곧 AI에 알려 주는 번호(1부터)다.
+pub struct Chosen {
+    passages: Vec<Passage>,
+    /// 확인한 발췌의 전체 개수.
+    kept: usize,
+}
+
+/// 모두 보낼 수 있으면 모두, 아니면 about의 글과 관련된 것부터 양이 차도록 고른다.
+/// about은 글과 그 무게다. 확인한 발췌가 없으면 None이다.
+pub fn choose(passages: Vec<Passage>, about: &[(&str, f64)], budget: &Budget) -> Option<Chosen> {
+    let kept = passages.len();
+    if kept == 0 {
+        return None;
+    }
+    let sizes: Vec<usize> = passages.iter().map(size).collect();
+    let fits = kept <= budget.pieces && sizes.iter().sum::<usize>() <= budget.chars;
+    let mut picked: Vec<usize> = if fits { (0..kept).collect() } else { ranked(&passages, about) };
+    let mut left = budget.chars;
+    picked.retain(|&n| {
+        let fits = sizes[n] <= left;
+        if fits {
+            left -= sizes[n];
+        }
+        fits
+    });
+    picked.truncate(budget.pieces);
+    // 읽기 쉽도록 자료에 있던 차례로 되돌린다.
+    picked.sort_unstable();
+    let mut passages: Vec<Option<Passage>> = passages.into_iter().map(Some).collect();
+    Some(Chosen { passages: picked.into_iter().filter_map(|n| passages[n].take()).collect(), kept })
+}
+
+fn size(passage: &Passage) -> usize {
+    [&passage.name, &passage.place, &passage.text].iter().map(|text| text.chars().count()).sum()
+}
+
+/// 관련된 것만 관련이 큰 차례로. 드문 낱말일수록 무겁게 센다. 하나도 없으면 자료에 있던 차례 그대로다.
+fn ranked(passages: &[Passage], about: &[(&str, f64)]) -> Vec<usize> {
+    let texts: Vec<String> =
+        passages.iter().map(|passage| format!("{}\n{}", passage.place, passage.text).to_lowercase()).collect();
+    let mut scores = vec![0.0; texts.len()];
+    for (text, weight) in about {
+        for term in topic_terms(text) {
+            let found: Vec<usize> = (0..texts.len()).filter(|&n| texts[n].contains(&term)).collect();
+            let rarity = ((texts.len() + 1) as f64 / (found.len() + 1) as f64).ln() + 0.1;
+            for n in found {
+                scores[n] += weight * rarity;
+            }
+        }
+    }
+    let mut related: Vec<usize> = (0..texts.len()).filter(|&n| scores[n] > 0.0).collect();
+    if related.is_empty() {
+        return (0..texts.len()).collect();
+    }
+    related.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]).then(a.cmp(&b)));
+    related
+}
+
+impl Chosen {
+    /// AI에 보낼 형식. 지시문은 material-prompt.md에 있다.
+    pub fn put_into(&self, request: &mut Value) {
+        let numbered = self.passages.iter().enumerate();
+        let list = numbered.map(|(n, passage)| {
+            json!({ "id": n + 1, "name": passage.name, "place": passage.place, "text": passage.text })
+        });
+        request["materials"] = list.collect();
+        request["materials_omitted"] = json!(self.kept - self.passages.len());
+    }
+
+    /// 보낸 발췌의 목록. 근거로 든 것에만 글을 남긴다. 보내지 않은 번호는 버린다.
+    pub fn cite(&self, numbers: &[i64]) -> Material {
+        let numbered = self.passages.iter().zip(1i64..);
+        let sent = numbered.map(|(passage, n)| SentPiece {
+            name: passage.name.clone(),
+            place: passage.place.clone(),
+            text: numbers.contains(&n).then(|| passage.text.clone()),
+        });
+        let mut sent: Vec<SentPiece> = sent.collect();
+        sent.sort_by_key(|piece| Reverse(piece.text.is_some()));
+        Material { kept: self.kept, sent }
+    }
+}

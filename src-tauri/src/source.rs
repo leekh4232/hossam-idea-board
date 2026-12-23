@@ -4,6 +4,8 @@
 //! 자료를 모르는 앞 버전의 앱이 주제를 다시 저장해도 사라지지 않는다.
 //! 원본의 위치는 화면이 정하지 못한다. 사람이 고르거나 적은 것을 여기에서 기억해 두고 그것만 다시 읽는다.
 
+use crate::ai::Ai;
+use crate::evidence::Passage;
 use crate::past::hide_secrets;
 use crate::read::{self, Kind, Reading};
 use crate::store::{self, Loaded};
@@ -55,6 +57,19 @@ struct Excerpt {
     picked: bool,
     #[serde(default)]
     edit: Option<Edit>,
+    /// 이 글을 보내도 된다고 사람이 확인한 AI. 보관만 해서는 비어 있다.
+    #[serde(default)]
+    allowed: Vec<Ai>,
+}
+
+impl Excerpt {
+    /// 보낼 위치와 글.
+    fn shown(&self) -> (&str, &str) {
+        match &self.edit {
+            Some(edit) => (&edit.place, &edit.text),
+            None => (&self.place, &self.text),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -156,6 +171,7 @@ pub fn list_sources(app: AppHandle, topic: String) -> Result<SourceList, String>
 }
 
 /// 고친 글과 이름도 가린 뒤 저장하고, 저장한 그대로 돌려준다.
+/// 보내도 된다는 확인은 화면에서 받지 않는다. 확인할 때와 보낼 내용이 같은 발췌에만 남긴다.
 #[tauri::command(async)]
 pub fn save_source(
     app: AppHandle,
@@ -164,19 +180,81 @@ pub fn save_source(
     mut source: Source,
 ) -> Result<Source, String> {
     let path = source_file(&app, &topic, &source.id)?;
-    let known = fresh.0.lock().unwrap().get(&source.id).cloned();
-    source.origin = match known {
-        Some(origin) => origin,
-        None => load(&path)?.ok_or("보관한 사본이 없습니다.")?.origin,
-    };
+    let new = fresh.0.lock().unwrap().get(&source.id).cloned();
+    let kept = if new.is_some() { None } else { Some(load(&path)?.ok_or("보관한 사본이 없습니다.")?) };
     source.alias = name_for(&source.alias);
     for edit in source.pieces.iter_mut().filter_map(|piece| piece.edit.as_mut()) {
         edit.place = hide_secrets(&edit.place);
         edit.text = hide_secrets(&edit.text);
     }
+    let same_source = kept.as_ref().filter(|old| source.using && old.using && source.alias == old.alias);
+    let before: HashMap<&str, &Excerpt> =
+        same_source.iter().flat_map(|old| &old.pieces).map(|piece| (piece.id.as_str(), piece)).collect();
+    for piece in &mut source.pieces {
+        let same = before.get(piece.id.as_str()).filter(|old| piece.picked && old.picked && old.shown() == piece.shown());
+        piece.allowed = same.map(|old| old.allowed.clone()).unwrap_or_default();
+    }
+    source.origin = new.or(kept.map(|old| old.origin)).unwrap_or_default();
     store::save(&path, &source)?;
     fresh.0.lock().unwrap().remove(&source.id);
     Ok(source)
+}
+
+/// 화면에 보인 발췌 하나. 보관한 것과 견주어 같을 때만 보내도 된다고 적는다.
+#[derive(Deserialize)]
+pub struct Seen {
+    source: String,
+    piece: String,
+    name: String,
+    place: String,
+    text: String,
+}
+
+/// 사람이 「질문에 활용하기」를 눌렀을 때만 부른다. 고친 뒤의 자료를 모두 돌려준다.
+#[tauri::command(async)]
+pub fn allow_sources(app: AppHandle, topic: String, ai: Ai, seen: Vec<Seen>) -> Result<Vec<Source>, String> {
+    let SourceList { mut sources, .. } = list_sources(app.clone(), topic.clone())?;
+    let seen: HashMap<(&str, &str), &Seen> =
+        seen.iter().map(|seen| ((seen.source.as_str(), seen.piece.as_str()), seen)).collect();
+    let (mut matched, mut changed) = (0, Vec::new());
+    for (n, source) in sources.iter_mut().enumerate().filter(|(_, source)| source.using) {
+        let before = matched;
+        for piece in source.pieces.iter_mut().filter(|piece| piece.picked) {
+            let shown = seen.get(&(source.id.as_str(), piece.id.as_str()));
+            if shown.is_some_and(|seen| source.alias == seen.name && piece.shown() == (&seen.place, &seen.text)) {
+                matched += 1;
+                if !piece.allowed.contains(&ai) {
+                    piece.allowed.push(ai);
+                }
+            }
+        }
+        if matched > before {
+            changed.push(n);
+        }
+    }
+    if matched != seen.len() {
+        return Err("보관한 발췌가 화면에 보인 것과 달라 확인을 저장하지 않았습니다. 다시 열어 확인해 주세요.".into());
+    }
+    for n in changed {
+        store::save(&source_file(&app, &topic, &sources[n].id)?, &sources[n])?;
+    }
+    Ok(sources)
+}
+
+/// 이 AI로 보내도 된다고 확인한 발췌. 부를 때마다 사본을 다시 읽어, 참조 중단과 삭제가 바로 듣는다.
+pub fn allowed(app: &AppHandle, topic: &str, ai: Ai) -> Result<Vec<Passage>, String> {
+    let SourceList { sources, problems } = list_sources(app.clone(), topic.to_string())?;
+    if !problems.is_empty() {
+        return Err(problems.join(" "));
+    }
+    let mut passages = Vec::new();
+    for source in sources.iter().filter(|source| source.using) {
+        for piece in source.pieces.iter().filter(|piece| piece.picked && piece.allowed.contains(&ai)) {
+            let (place, text) = piece.shown();
+            passages.push(Passage { name: source.alias.clone(), place: place.into(), text: text.into() });
+        }
+    }
+    Ok(passages)
 }
 
 /// 사본만 지운다. 원본, 대화, 보드는 그대로다.
@@ -209,6 +287,7 @@ async fn add(fresh: State<'_, Fresh>, origin: Origin, name: String, text: Option
         // 노트북의 설명 셀만 미리 골라 둔다. 사람이 확인하기 전에는 보관하지 않는다.
         picked: piece.kind == Kind::Note,
         edit: None,
+        allowed: Vec::new(),
     });
     let pieces = pieces.collect();
     Ok(Source { id, origin, alias: name_for(&name), using: true, read_at, notes, pieces })

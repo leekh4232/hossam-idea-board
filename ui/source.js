@@ -1,19 +1,26 @@
 'use strict';
 // 주제마다 두는 자료. 앱이 이 컴퓨터에서 글을 뽑고, 사람이 고르고 고친 발췌만 사본에 「고름」으로 남긴다.
+// AI로는 「질문에 활용하기」에서 확인한 발췌만 간다. 보낼 것은 src-tauri/src/evidence.rs가 고른다.
 // 자료의 글은 믿을 수 없으므로 언제나 textContent로만 그린다.
 const sheet = $('sheet');
 const PIECES_SHOWN = 100;
+const EDIT_MAX = 4000;  // 발췌 하나가 한 번에 보낼 양(ai.rs의 TALK_MATERIAL)을 넘지 않게 한다
 const PIECE_KIND = { text: '', note: '설명', code: '코드', output: '출력' };
 const FORMATS = 'MD, TXT, ipynb, PDF, docx';
 let sources = [];
-// 지금 보는 면. name: list, paste, detail(발췌 고르기), diff(갱신한 것과 견주기)
+// 지금 보는 면. name: list, paste, detail(발췌 고르기), diff(갱신한 것과 견주기), send(보낼 내용 확인)
 let panel = { name: 'list' };
 // 자료를 읽거나 저장하는 동안의 안내. 그만두면 번호가 바뀌어 늦게 온 결과를 버린다.
 let working = '', workRun = 0;
 let sourceError = null;  // { text, paste } paste가 true면 직접 붙여 넣는 길을 함께 보인다
 
 const shownPiece = p => p.edit || p;
+const placeAndText = p => { const { place, text } = shownPiece(p); return { place, text }; };
 const pickedOf = s => s.pieces.filter(p => p.picked);
+const isAllowed = p => p.allowed.includes(conf.ai);
+const inUse = () => sources.filter(s => s.using && pickedOf(s).length);
+const sendable = () => inUse().filter(s => pickedOf(s).some(isAllowed));
+const unconfirmed = () => inUse().flatMap(pickedOf).filter(p => !isAllowed(p)).length;
 const openEditor = () => sheet.querySelector('.piece textarea');
 const isDirty = () => panel.name === 'detail' && (panel.dirty || !!openEditor()) || panel.name === 'diff' && panel.accepted.size > 0;
 const dayTime = millis => `${dayOf(millis)} ${new Date(millis).toLocaleTimeString('ko', { hour: 'numeric', minute: '2-digit' })}`;
@@ -95,18 +102,30 @@ function holdEditor() {
 async function confirmPieces() {
   if (holdEditor()) return;
   const kept = await keep(panel.source);
-  if (kept) { toList(); say(`발췌 ${pickedOf(kept).length}개를 확인해 보관했습니다`); }
+  if (kept) { toList(); say(`발췌 ${pickedOf(kept).length}개를 보관했습니다` + (unconfirmed() ? '. 질문에 쓰려면 「보낼 내용 확인」을 눌러 주세요' : ''), 6000); }
 }
 async function toggleUsing(source) {
   const kept = await keep({ ...source, using: !source.using });
-  if (kept) say(kept.using ? '이 자료를 다시 참조합니다' : '이 자료를 더 참조하지 않습니다. 사본과 이미 적은 대화, 보드는 그대로입니다');
+  if (kept) say(kept.using ? '이 자료를 다시 참조합니다. 질문에 쓰려면 「보낼 내용 확인」을 다시 눌러 주세요' : '다음 질문부터 이 자료의 발췌를 보내지 않습니다. 사본과 보드는 그대로이고, 이미 나온 질문의 문장은 대화의 일부로 계속 전송될 수 있습니다', 8000);
 }
 async function removeSource(source) {
   const topic = cur;
   const done = await work('사본을 지우는 중', false, async () => { await invoke('delete_source', { topic, id: source.id }); return true; });
   if (!done) return;
   sources = sources.filter(s => s.id !== source.id); renderSheet();
-  say('사본을 지웠습니다. 원본과 이미 적은 대화, 보드는 그대로입니다');
+  say('사본을 지웠습니다. 원본과 보드, 이미 나온 질문과 그 근거의 발췌는 그대로입니다', 6000);
+}
+// 화면에 보인 발췌만 보내도 된다고 적는다. 질문이 나와 있으면 미루고 자료를 근거로 새로 묻는다.
+async function useSources(ai, seen) {
+  const topic = cur, allowed = await work('확인한 내용을 적는 중', false, () => invoke('allow_sources', { topic, ai, seen }));
+  if (!allowed) return;
+  sources = allowed; toList(); openSheet(false);
+  if (talk.status === 'idle') { talk.sourceFirst = true; return say('대화를 시작하면 이 자료를 근거로 묻습니다'); }
+  if (talk.status !== 'ask' || conf.ai !== ai) return say('다음에 AI를 부를 때부터 이 자료를 활용합니다');
+  postpone(); talk.sourceFirst = true;
+  if (pastOpen) showPast(false);
+  if (!talkOn()) setWay('talk');
+  callTalk(); ans.focus();
 }
 async function refresh(source) {
   const topic = cur, before = '보관한 사본은 그대로입니다.';
@@ -160,13 +179,14 @@ async function acceptChanges() {
 
 /* ---------- 그리기 ---------- */
 function renderSheet() {
-  const count = sources.filter(s => s.using && pickedOf(s).length).length;
+  const count = inUse().length;
   $('srcCount').hidden = !count; $('srcCount').textContent = count;
+  renderUsingSources();
   if (sheet.hidden) return;
   const head = make('header', 'sheet-h');
   const close = button('icon', '', () => openSheet(false)); close.innerHTML = X; close.title = '닫기'; close.setAttribute('aria-label', '닫기');
-  head.append(make('h2', '', { list: '자료', paste: '글 붙여 넣기', detail: '발췌 고르기', diff: '원본에서 바뀐 곳' }[panel.name]), close);
-  const body = { list: listPanel, paste: pastePanel, detail: detailPanel, diff: diffPanel }[panel.name]();
+  head.append(make('h2', '', { list: '자료', paste: '글 붙여 넣기', detail: '발췌 고르기', diff: '원본에서 바뀐 곳', send: '보낼 내용 확인' }[panel.name]), close);
+  const body = { list: listPanel, paste: pastePanel, detail: detailPanel, diff: diffPanel, send: sendPanel }[panel.name]();
   const state = [];
   if (working) {
     const row = make('div', 'row'), cancel = button('btn', '그만두기', () => { workRun++; working = ''; renderSheet(); });
@@ -180,6 +200,39 @@ function renderSheet() {
   sheet.replaceChildren(head, ...state, ...body);
   if (working) sheet.querySelectorAll('button:not(.icon), input, textarea').forEach(el => { if (!state.some(s => s.contains(el))) el.disabled = true; });
 }
+// 답 칸 위에 지금 AI로 보내는 자료를 보인다. 확인이 남은 발췌는 보내지 않으므로 따로 알린다.
+function renderUsingSources() {
+  const el = $('usingSrc'), left = unconfirmed(), used = sendable();
+  const open = (text, next) => button('', text, () => { openSheet(true); if (!isDirty()) next(); });
+  el.hidden = !left && !used.length;
+  if (used.length) el.replaceChildren('활용하는 자료', ...used.map(s => open(s.alias, toList))); else el.replaceChildren('자료');
+  if (left) el.append(open(`${conf.ai}로 보내기 전에 확인할 발췌 ${left}개`, toSend));
+}
+// 받을 회사가 바뀌면 확인도 다시 받아야 한다. 고치던 발췌는 다시 그리지 않는다.
+function renderAiInSources() {
+  if (['list', 'send'].includes(panel.name)) renderSheet(); else renderUsingSources();
+}
+const toSend = () => go({ name: 'send' });
+function sendPanel() {
+  const ai = conf.ai, used = inUse(), left = unconfirmed(), list = make('div', 'pieces'), foot = make('footer', 'sheet-f'), row = make('div', 'row');
+  const seen = used.flatMap(s => pickedOf(s).map(p => ({ source: s.id, piece: p.id, name: s.alias, ...placeAndText(p) })));
+  for (const s of used) {
+    const head = make('div', 'row'); head.append(make('h3', '', s.alias), button('btn', '고르거나 고치기', () => openDetail(s)));
+    list.append(head, ...pickedOf(s).map(p => {
+      const el = make('article', 'piece'), title = make('header'), { place, text } = placeAndText(p);
+      title.append(make('b', '', place), make('i', isAllowed(p) ? '' : 'edited', isAllowed(p) ? '확인함' : '확인 전')); el.append(title, make('p', 'body', text));
+      return el;
+    }));
+  }
+  const use = button('btn main', '질문에 활용하기', () => useSources(ai, seen)); use.disabled = !seen.length;
+  row.append(use, button('btn', '목록으로', toList));
+  foot.append(make('p', '', `발췌 ${seen.length}개, ${seen.reduce((sum, p) => sum + p.text.length, 0).toLocaleString()}자` + (left ? `. 확인 전 ${left}개` : '')), row);
+  return [
+    make('p', '', `아래의 이름, 위치, 글이 ${ai}를 거쳐 ${SENT[ai]} 전송됩니다. 「질문에 활용하기」를 누르면 바로, 그 뒤로는 참조를 중단할 때까지 AI가 질문을 만들 때마다 보냅니다. 양이 많으면 이 가운데 주제와 최근 문답에 관련된 것만 골라 보내고, 질문마다 무엇을 보냈는지 보여 줍니다.`),
+    make('p', '', '글이나 위치, 이름이 바뀌거나 발췌를 새로 고르면, 또는 다른 AI로 바꾸면 다시 확인받습니다.'),
+    make('p', 'warn', MASK_NOTE), list, foot,
+  ];
+}
 function listPanel() {
   const row = make('div', 'row'), form = make('form', 'row url'), address = make('input', 'find');
   row.append(button('btn main', '파일 고르기', () => addSource('자료를 읽는 중', 'pick_source')), button('btn', '글 붙여 넣기', () => go({ name: 'paste' })));
@@ -188,21 +241,23 @@ function listPanel() {
   form.append(address, make('button', 'btn', '가져오기'));
   form.onsubmit = e => { e.preventDefault(); if (address.value.trim()) addSource('페이지를 가져와 읽는 중', 'fetch_source', { address: address.value }); };
   const list = make('div', 'sources'); list.append(...sources.map(sourceEl));
+  const left = unconfirmed(), send = make('div', 'row');
+  if (inUse().length) send.append(button('btn' + (left ? ' main' : ''), '보낼 내용 확인', toSend), make('p', '', left ? `${conf.ai}로 보내도 되는지 확인하지 않은 발췌가 ${left}개 있습니다.` : `고른 발췌를 모두 확인해 ${conf.ai}의 질문에 활용하고 있습니다.`));
   return [
-    make('p', '', `이 주제에서 참고할 ${FORMATS} 파일이나 로그인 없이 볼 수 있는 웹페이지를 넣습니다. 앱이 이 컴퓨터에서 글만 뽑아 사본으로 보관하고, 원본은 읽기만 합니다. 지금은 보관만 하고 AI로 보내지 않습니다.`),
-    row, form, sources.length ? list : make('p', '', '아직 넣은 자료가 없습니다.'),
+    make('p', '', `이 주제에서 참고할 ${FORMATS} 파일이나 로그인 없이 볼 수 있는 웹페이지를 넣습니다. 앱이 이 컴퓨터에서 글만 뽑아 사본으로 보관하고, 원본은 읽기만 합니다. 보관만 해서는 AI로 보내지 않고, 「보낼 내용 확인」에서 「질문에 활용하기」를 누른 발췌만 보냅니다.`),
+    row, form, send, sources.length ? list : make('p', '', '아직 넣은 자료가 없습니다.'),
   ];
 }
 function sourceEl(source) {
   const el = make('article', 'source'), row = make('div', 'row'), { from, at } = source.origin, picked = pickedOf(source).length;
-  const parts = [`고른 발췌 ${picked}개 / 전체 ${source.pieces.length}개`, `${dayTime(source.read_at)}에 읽음`];
+  const parts = [`고른 발췌 ${picked}개 / 전체 ${source.pieces.length}개`, `${conf.ai}로 보내도 된다고 확인한 발췌 ${pickedOf(source).filter(isAllowed).length}개`, `${dayTime(source.read_at)}에 읽음`];
   if (!source.using) parts.unshift('참조 중단됨');
   el.append(make('h3', '', source.alias), make('small', '', parts.join(', ')), make('small', '', from === 'paste' ? '붙여 넣은 글' : at));
   row.append(button('btn', '발췌 고르기', () => openDetail(source)));
   if (from !== 'paste') row.append(button('btn', '직접 갱신', () => refresh(source)));
   row.append(button('btn', source.using ? '참조 중단' : '다시 참조', () => toggleUsing(source)));
   if (panel.removing === source.id) {
-    row.append(make('span', 'bad', '사본은 되살릴 수 없습니다.'), button('btn', '지우기', () => { panel.removing = null; removeSource(source); }), button('btn', '취소', () => { panel.removing = null; renderSheet(); }));
+    row.append(make('span', 'bad', '사본은 되살릴 수 없습니다. 이미 나온 질문에 근거로 붙은 발췌는 대화에 남습니다.'), button('btn', '지우기', () => { panel.removing = null; removeSource(source); }), button('btn', '취소', () => { panel.removing = null; renderSheet(); }));
   } else row.append(button('btn', '사본 삭제', () => { panel.removing = source.id; renderSheet(); }));
   el.append(row);
   return el;
@@ -274,6 +329,7 @@ function editPiece(el, piece) {
   place.value = now.place; place.setAttribute('aria-label', '보낼 위치'); text.value = now.text; text.setAttribute('aria-label', '보낼 글'); text.spellcheck = false;
   const save = async () => {
     if (!text.value.trim()) return say('빈 글은 저장할 수 없습니다. 쓰지 않으려면 고르지 않으면 됩니다');
+    if (text.value.length > EDIT_MAX) return say(`발췌 하나는 ${EDIT_MAX.toLocaleString()}자까지 저장할 수 있습니다. 필요한 부분만 남겨 주세요`, 6000);
     // 보관할 때와 같은 가리기를 먼저 거쳐, 화면에 보인 글이 그대로 보관되게 한다.
     const [p, t] = await invoke('hide_in', { texts: [place.value.trim() || piece.place, text.value.trim()] });
     piece.edit = p === piece.place && t === piece.text ? null : { place: p, text: t };

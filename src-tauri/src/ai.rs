@@ -1,8 +1,10 @@
 //! 이 컴퓨터의 Claude Code나 Codex를 한 번 불러 글을 묶거나 다음 질문을 받는다. 옵션의 근거는 tools/measure-ai/README.md에 있다.
 
+use crate::evidence::{self, Budget, Chosen};
+use crate::source;
 use crate::store::{Ask, Choice};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::ffi::OsString;
 use std::fs;
 use std::io::{Read, Write};
@@ -10,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::LazyLock;
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
@@ -49,12 +52,28 @@ const TALK: Job = Job {
 const TALK_RECENT: usize = 5;
 /// 고른 지난 작업을 함께 보낼 때만 TALK의 지시문 뒤에 덧붙인다.
 const PAST_PROMPT: &str = include_str!("past-prompt.md");
+/// 자료의 발췌를 함께 보낼 때만 TALK의 지시문 뒤에 덧붙인다.
+const MATERIAL_PROMPT: &str = include_str!("material-prompt.md");
+/// 대화에서 한 번에 보낼 발췌의 양.
+const TALK_MATERIAL: Budget = Budget { chars: 8000, pieces: 12 };
+/// 자료를 보낼 때의 대화. 답 형식에 질문마다 근거의 번호(basis)를 더한 것만 다르다.
+static TALK_WITH_MATERIAL: LazyLock<Job> = LazyLock::new(|| {
+    let mut schema: Value = serde_json::from_str(TALK.schema).unwrap();
+    let mut add_basis = |place: &str| {
+        let object = schema.pointer_mut(place).unwrap();
+        object["properties"]["basis"] = json!({ "type": "array", "items": { "type": "integer" } });
+        object["required"].as_array_mut().unwrap().push(json!("basis"));
+    };
+    add_basis("");
+    add_basis("/properties/others/items");
+    Job { schema: schema.to_string().leak(), schema_file: "talk-material-schema.json", ..TALK }
+});
 
 /// 이 번호까지의 호출은 멈춘다. 번호는 화면이 커지는 순서로 붙이므로, 멈추라는 말이 호출보다 먼저 닿아도 된다.
 static STOPPED: AtomicU64 = AtomicU64::new(0);
 static RUNNING: AtomicUsize = AtomicUsize::new(0);
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum Ai {
     #[serde(rename = "Claude Code")]
     Claude,
@@ -106,13 +125,24 @@ struct NotesForNewGroup {
     notes: Vec<String>,
 }
 
+#[derive(Deserialize)]
+struct RawChoice {
+    question: String,
+    hints: Vec<String>,
+    /// 자료를 보냈을 때만 온다.
+    #[serde(default)]
+    basis: Vec<i64>,
+}
+
 /// tools/measure-talk/schema.json의 형식.
 #[derive(Deserialize)]
 struct RawTalkAnswer {
     to_existing: Vec<NotesForGroup>,
     new_groups: Vec<NotesForNewGroup>,
+    reflect: String,
     #[serde(flatten)]
-    ask: Ask,
+    first: RawChoice,
+    others: Vec<RawChoice>,
 }
 
 /// 보드에 붙일 글. group_id와 name 가운데 하나만 있다.
@@ -152,7 +182,7 @@ impl From<String> for Failure {
 /// request는 화면이 만든 {"groups": [...], "new_items": [...]}다.
 #[tauri::command]
 pub async fn ask_ai(app: AppHandle, ai: Ai, call: u64, request: Value) -> Result<Answer, Failure> {
-    let mut answer: Answer = ask(app, &GROUPING, "", ai, call, request).await?;
+    let mut answer: Answer = ask(app, &GROUPING, String::new(), ai, call, request).await?;
     for group in &mut answer.new_groups {
         group.name = tidy(&group.name, 40);
     }
@@ -160,11 +190,13 @@ pub async fn ask_ai(app: AppHandle, ai: Ai, call: u64, request: Value) -> Result
 }
 
 /// request의 형식은 DESIGN.md의 「대화에서 AI와 주고받는 형식」에 있다.
+/// 자료는 화면에서 받지 않고, 보관한 것 가운데 이 AI로 보내도 된다고 확인한 발췌만 여기에서 더한다.
 #[tauri::command]
 pub async fn ask_talk(
     app: AppHandle,
     ai: Ai,
     call: u64,
+    topic: String,
     mut request: Value,
 ) -> Result<TalkAnswer, Failure> {
     for key in ["recent_turns", "skipped_questions"] {
@@ -175,13 +207,32 @@ pub async fn ask_talk(
     let answered = !request["latest"].is_null();
     let past = request["past_work"].as_array();
     let asked = past.map_or(0, |past| past.iter().filter(|work| work["ask"] == true).count());
-    let more = if past.is_some() { PAST_PROMPT } else { "" };
-    let raw = ask(app, &TALK, more, ai, call, request).await?;
-    let answer = tidy_talk(raw, answered, asked);
+    let mut more = if past.is_some() { PAST_PROMPT.to_string() } else { String::new() };
+    let mut job = &TALK;
+    let material = choose_material(source::allowed(&app, &topic, ai)?, &request);
+    if let Some(chosen) = &material {
+        chosen.put_into(&mut request);
+        more.push_str(MATERIAL_PROMPT);
+        job = &TALK_WITH_MATERIAL;
+    } else if let Some(request) = request.as_object_mut() {
+        request.remove("materials_first");
+    }
+    let raw = ask(app, job, more, ai, call, request).await?;
+    let answer = tidy_talk(raw, answered, asked, material.as_ref());
     if answer.ask.question.is_empty() {
         return Err(format!("{}가 다음 질문을 주지 않았습니다.", ai.label()).into());
     }
     Ok(answer)
+}
+
+/// 방금 한 답과 가장 가까운 것을 고르고, 주제와 앞의 문답은 덜 무겁게 본다.
+fn choose_material(passages: Vec<evidence::Passage>, request: &Value) -> Option<Chosen> {
+    let mut about = vec![(&request["topic"], 1.0), (&request["latest"]["answer"], 3.0), (&request["latest"]["question"], 1.0)];
+    let recent = request["recent_turns"].as_array().into_iter().flatten().rev().take(2);
+    about.extend(recent.map(|turn| (&turn["answer"], 1.0)));
+    let about: Vec<(&str, f64)> =
+        about.into_iter().filter_map(|(text, weight)| Some((text.as_str()?, weight))).collect();
+    evidence::choose(passages, &about, &TALK_MATERIAL)
 }
 
 #[tauri::command]
@@ -222,7 +273,7 @@ fn tidy_list(texts: Vec<String>, count: usize) -> Vec<String> {
 
 /// 지시문의 약속보다 많거나 긴 것만 잘라 쓴다. 모자란 것은 그대로 둔다.
 /// asked는 이번에 질문을 만들 지난 작업의 개수다. 있으면 others에 둘째 작업부터의 질문이 온다.
-fn tidy_talk(raw: RawTalkAnswer, answered: bool, asked: usize) -> TalkAnswer {
+fn tidy_talk(raw: RawTalkAnswer, answered: bool, asked: usize, material: Option<&Chosen>) -> TalkAnswer {
     let existing = raw.to_existing.into_iter().map(|g| (Some(g.group_id), None, g.notes));
     let new = raw.new_groups.into_iter().map(|g| (None, Some(tidy(&g.name, 40)), g.notes));
     let notes = existing
@@ -238,17 +289,21 @@ fn tidy_talk(raw: RawTalkAnswer, answered: bool, asked: usize) -> TalkAnswer {
         .take(if answered { 5 } else { 0 })
         .collect();
     let max_others = if asked > 0 { asked - 1 } else { 3 };
-    let others = raw.ask.others.into_iter().map(|other| Choice {
-        question: tidy(&other.question, 300),
-        hints: tidy_list(other.hints, 3),
-    });
+    let choice = |raw: RawChoice| Choice {
+        question: tidy(&raw.question, 300),
+        hints: tidy_list(raw.hints, 3),
+        material: material.map(|chosen| chosen.cite(&raw.basis)),
+    };
+    let Choice { question, hints, material: first_material } = choice(raw.first);
+    let others = raw.others.into_iter().map(choice);
     TalkAnswer {
         notes,
         ask: Ask {
-            reflect: if answered || asked > 0 { tidy(&raw.ask.reflect, 300) } else { String::new() },
-            question: tidy(&raw.ask.question, 300),
-            hints: tidy_list(raw.ask.hints, 3),
+            reflect: if answered || asked > 0 { tidy(&raw.reflect, 300) } else { String::new() },
+            question,
+            hints,
             others: others.filter(|other| !other.question.is_empty()).take(max_others).collect(),
+            material: first_material,
             queued: None,
         },
     }
@@ -280,12 +335,12 @@ impl Ai {
 async fn ask<T: DeserializeOwned + Send + 'static>(
     app: AppHandle,
     job: &'static Job,
-    more: &'static str,
+    more: String,
     ai: Ai,
     call: u64,
     request: Value,
 ) -> Result<T, Failure> {
-    tauri::async_runtime::spawn_blocking(move || ask_and_wait(&app, job, more, ai, call, &request))
+    tauri::async_runtime::spawn_blocking(move || ask_and_wait(&app, job, &more, ai, call, &request))
         .await
         .map_err(|e| Failure::from(e.to_string()))?
 }

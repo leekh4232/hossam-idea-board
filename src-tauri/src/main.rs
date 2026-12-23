@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ai;
+mod evidence;
 mod export;
 mod past;
 mod read;
@@ -51,6 +52,7 @@ fn main() {
             source::save_source,
             source::delete_source,
             source::hide_in,
+            source::allow_sources,
         ])
         .build(tauri::generate_context!())
         .expect("앱을 시작하지 못함")

@@ -259,6 +259,13 @@ button:disabled{cursor:default;opacity:.5}
 .using{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px;font-size:12px;line-height:18px;color:var(--talk-sub)}
 .using button{padding:2px 8px;border:1px solid var(--talk-line);border-radius:5px;background:transparent;color:var(--talk-ink)}
 .using button:hover{text-decoration:line-through}
+#usingSrc button:hover{background:var(--talk-2);text-decoration:none}
+.basis{margin-top:6px;font-size:13px;line-height:20px;color:var(--talk-ink)}
+.basis summary{cursor:pointer}
+.basis.sent{color:var(--talk-sub);font-size:12px;line-height:18px}
+.basis p,.basis ul{max-height:240px;overflow:auto;margin:6px 0 0;padding:9px 12px;border-radius:8px;background:var(--talk-2)}
+.app .basis p{color:var(--talk-ink);font-size:13px;line-height:20px;white-space:pre-wrap;user-select:text;-webkit-user-select:text}
+.basis ul{padding-left:28px}
 .sift{display:flex;gap:6px;margin:12px 0 8px}
 .sift>*{height:34px;padding:0 9px;border:1px solid var(--chrome-line);border-radius:7px;background:var(--chrome-2);color:var(--chrome-ink);font:inherit;font-size:13px}
 .sift input{flex:1;min-width:0}
@@ -308,7 +315,8 @@ button:disabled{cursor:default;opacity:.5}
 .source,.piece{padding:12px 14px;border:1px solid var(--talk-line);border-radius:9px}
 .source .row{margin-top:10px}
 .piece{content-visibility:auto;contain-intrinsic-size:auto 130px}
-.piece label{display:flex;flex-wrap:wrap;align-items:center;gap:8px;cursor:pointer}
+.piece :is(label,header){display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.piece label{cursor:pointer}
 .piece b{font-size:13px;line-height:20px}
 .piece i{padding:0 6px;border:1px solid var(--talk-line);border-radius:4px;color:var(--talk-sub);font-size:11px;line-height:16px;font-style:normal;font-weight:600}
 .piece i.edited{border-color:var(--talk-ink);color:var(--talk-ink)}
@@ -319,6 +327,6 @@ button:disabled{cursor:default;opacity:.5}
 .piece .acts{display:flex;gap:8px;margin:4px 0 0 -4px}
 .sheet-f{position:sticky;bottom:0;padding:10px 0 16px;border-top:1px solid var(--talk-line);background:var(--talk)}
 .sheet-f .row{margin-top:8px}
-[data-skin=mono] :is(.source,.piece,.sheet p.warn,.sheet .icon){border-radius:0}
+[data-skin=mono] :is(.basis p,.basis ul,.source,.piece,.sheet p.warn,.sheet .icon){border-radius:0}
 
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important;animation:none!important}}

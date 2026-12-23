@@ -266,7 +266,7 @@ fn word_terms(words: &str) -> Vec<String> {
 }
 
 /// 주제에서 조사와 흔한 말을 떼어 낱말만 남긴다. 부분 일치로 찾으므로 정확한 원형이 아니어도 된다.
-fn topic_terms(topic: &str) -> Vec<String> {
+pub fn topic_terms(topic: &str) -> Vec<String> {
     const PARTICLES: &[&str] = &[
         "에서는", "으로는", "에서", "으로", "까지", "부터", "에게", "처럼", "보다", "을", "를", "은",
         "는", "의", "에", "로", "와", "과", "도", "만", "이", "가",

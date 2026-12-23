@@ -1,10 +1,9 @@
 'use strict';
 // 앱의 화면(ui/)을 고치지 않고 보이지 않는 WebKit에서 열어 자료, 대화, 만들기의 흐름을 한 번 본다. 쓰는 법은 README.md에 있다.
-const fs = require('fs'), http = require('http'), path = require('path');
+const fs = require('fs'), path = require('path');
 const { Standin, SHAPES, COMMANDS, LEFT_OUT, WITHHELD, ROOT, read } = require('./standin');
 const CHECK_ONLY = process.argv.includes('--check');
-const { webkit } = require(process.env.PLAYWRIGHT_CORE || 'playwright-core');
-const CSP = JSON.parse(read('src-tauri/tauri.conf.json')).app.security.csp;
+const { open, uiFile, lowContrast, blocked, bench, report } = require('./browser');
 const OUT = path.join(ROOT, 'notes/screen-test', CHECK_ONLY ? 'check' : 'run');
 const json = file => JSON.parse(read(file));
 
@@ -22,106 +21,15 @@ const newStandin = () => new Standin({
   pastes: new Map([[MEMO, readings['특강메모.md']]]),
 });
 
-/* ---------- 브라우저 ---------- */
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
-function serve(files) {
-  const server = http.createServer((req, res) => {
-    const name = path.basename(new URL(req.url, 'http://x').pathname) || 'index.html', body = files(name);
-    if (body === null) { res.writeHead(404); return res.end(); }
-    res.writeHead(200, { 'Content-Type': TYPES[path.extname(name)] || 'application/octet-stream', 'Content-Security-Policy': CSP }); res.end(body);
-  });
-  return new Promise(done => server.listen(0, '127.0.0.1', () => done(server)));
-}
-const uiFile = name => { const file = path.join(ROOT, 'ui', name); return fs.existsSync(file) ? fs.readFileSync(file) : null; };
-// 화면의 코드보다 먼저 돈다. 복사는 주인의 클립보드에 닿지 않게 글만 받아 두고 성공했다고 답한다.
-function before() {
-  window.__TAURI__ = { core: { invoke: async (command, args) => {
-    const raw = args instanceof Uint8Array ? { bytes: [...args] } : args;
-    const { ok, err } = JSON.parse(await window.__standin(command, JSON.stringify(raw === undefined ? null : raw)));
-    if (err !== undefined) throw err;
-    return ok;
-  } } };
-  window.__copied = [];
-  const real = document.execCommand.bind(document);
-  document.execCommand = (name, ...rest) => {
-    if (!/^(copy|cut|paste)$/i.test(name)) return real(name, ...rest);
-    const el = document.activeElement; window.__copied.push(el && el.value !== undefined ? el.value.slice(el.selectionStart, el.selectionEnd) : String(getSelection()));
-    return true;
-  };
-  document.addEventListener('securitypolicyviolation', e => window.__note('CSP', `${e.effectiveDirective} ${e.blockedURI} ${e.sourceFile}:${e.lineNumber}`));
-}
-async function open(standin, files, troubles) {
-  const server = await serve(files), browser = await webkit.launch({ headless: true });
-  const page = await (await browser.newContext({ viewport: { width: 1360, height: 860 }, locale: 'ko-KR' })).newPage();
-  page.setDefaultTimeout(4000);
-  // Playwright는 그림을 찍을 때 빈 스타일을 넣어 CSP에 걸린다. 찍는 동안의 그 알림만 거른다.
-  let shooting = false;
-  const note = line => { if (!(shooting && /style-src-elem inline|Refused to apply a stylesheet/.test(line))) troubles.push(line); };
-  const shot = async name => { shooting = true; await page.screenshot({ path: path.join(OUT, `${name}.png`), caret: 'initial', animations: 'allow' }); await page.waitForTimeout(30); shooting = false; };
-  page.on('pageerror', e => troubles.push(`화면 오류: ${e.message}`));
-  page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') note(`콘솔 ${m.type()}: ${m.text()}`); });
-  page.on('request', r => { if (!r.url().startsWith(`http://127.0.0.1:${server.address().port}/`)) troubles.push(`밖으로 나간 요청: ${r.url()}`); });
-  await page.exposeBinding('__standin', async (_, command, raw) => JSON.stringify(await standin.invoke(command, JSON.parse(raw))));
-  await page.exposeBinding('__note', (_, kind, detail) => { note(`${kind}: ${detail}`); });
-  await page.addInitScript(before);
-  await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
-  return { page, shot, close: async () => { await browser.close(); server.close(); } };
-}
-
-/* ---------- 화면 안에서 재는 것 ---------- */
-// 글자와 바탕의 대비가 4.5보다 낮은 글
-function lowContrast(root) {
-  const color = s => { const n = (s.match(/-?[\d.]+(?:e-?\d+)?/g) || []).map(Number), k = s.startsWith('color(') ? 255 : 1; return { rgb: n.slice(0, 3).map(v => v * k), a: n.length > 3 ? n[3] : 1 }; };
-  const light = rgb => { const [r, g, b] = rgb.map(v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
-  const over = (top, a, under) => top.map((v, n) => v * a + under[n] * (1 - a));
-  const found = [];
-  for (const el of document.querySelector(root).querySelectorAll('*')) {
-    const own = [...el.childNodes].some(n => n.nodeType === 3 && n.data.trim()) || el.matches('input:not([type=checkbox],[type=radio]),textarea');
-    if (!own || el.disabled || !el.getClientRects().length) continue;
-    const layers = []; for (let p = el; p; p = p.parentElement) layers.unshift(color(getComputedStyle(p).backgroundColor));
-    const back = layers.reduce((under, { rgb, a }) => over(rgb, a, under), [255, 255, 255]), ink = color(getComputedStyle(el).color);
-    const [x, y] = [light(over(ink.rgb, ink.a, back)), light(back)].sort((a, b) => b - a), ratio = (x + .05) / (y + .05);
-    if (ratio < 4.5) found.push(`${ratio.toFixed(2)} 「${(el.value || el.textContent).trim().slice(0, 24)}」`);
-  }
-  return found;
-}
-// 스크롤해도 화면 밖이거나 다른 것에 가려 누를 수 없는 단추와 칸, 잘린 글, 옆으로 넘치는 칸
-function blocked(roots) {
-  const found = [];
-  for (const root of document.querySelectorAll(roots)) {
-    if (!root.getClientRects().length) continue;
-    if (root.scrollWidth > root.clientWidth + 1) found.push(`${root.id || root.className}: 옆으로 ${root.scrollWidth - root.clientWidth}px 넘침`);
-    const top = root.scrollTop, middle = el => { const r = el.getBoundingClientRect(), box = root.getBoundingClientRect(); return r.top + r.height / 2 - box.top - box.height / 2; };
-    for (const el of root.querySelectorAll('button,input,textarea,summary')) {
-      if (!el.getClientRects().length || getComputedStyle(el).visibility === 'hidden') continue;
-      if (root.scrollHeight > root.clientHeight) root.scrollTop += middle(el);
-      const r = el.getBoundingClientRect(), name = el.getAttribute('aria-label') || el.textContent.trim() || el.type, hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-      if (r.left < 0 || r.right > innerWidth + .5 || r.top < 0 || r.bottom > innerHeight + .5) found.push(`「${name.slice(0, 30)}」 화면 밖 ${[r.left, r.top, r.right, r.bottom].map(Math.round)}`);
-      else if (!hit || !(el.contains(hit) || hit.contains(el) && hit.tagName === 'LABEL')) found.push(`「${name.slice(0, 30)}」 가려짐: ${hit && (hit.id || hit.getAttribute('class') || hit.tagName)}`);
-      if (el.tagName === 'BUTTON' && el.scrollWidth > el.clientWidth + 1) found.push(`「${name.slice(0, 30)}」 글이 잘림`);
-    }
-    root.scrollTop = top;
-  }
-  return found;
-}
-
 /* ---------- 흐름 ---------- */
 async function flow() {
   fs.mkdirSync(OUT, { recursive: true });
   const standin = newStandin(), troubles = [], results = [], began = Date.now();
-  let step = '';
-  const { page, shot, close } = await open(standin, uiFile, troubles);
-  const check = (name, ok, detail = '') => { results.push({ step, name, ok: !!ok, detail: ok ? '' : typeof detail === 'string' ? detail : JSON.stringify(detail) }); };
-  const equal = (name, got, want) => check(name, JSON.stringify(got) === JSON.stringify(want), { got, want });
-  const until = async (what, test) => { for (const end = Date.now() + 4000; ;) { const v = await test(); if (v) return v; if (Date.now() > end) throw new Error(`기다리다 멈춤: ${what}`); await page.waitForTimeout(40); } };
-  const sheet = page.locator('#sheet'), press = (name, within = sheet) => within.getByRole('button', { name, exact: true }).click();
-  const title = name => sheet.getByRole('heading', { name, exact: true, level: 2 }).waitFor();
-  const calls = name => standin.log.filter(e => e.command === name), last = name => calls(name).at(-1);
+  const { page, shot, close } = await open(standin, uiFile, troubles, OUT);
+  const { at, check, equal, until, sheet, press, title, calls, last, texts, closeSheet } = bench(page, standin, results);
   const topicId = () => last('list_sources').args.topic, topic = () => standin.get(`topics/${topicId()}`);
   const sources = () => standin.kept('sources', topicId()), drafts = () => standin.kept('drafts', topicId());
   const article = name => sheet.locator('article').filter({ has: page.getByText(name, { exact: true }) });
-  const texts = async locator => (await locator.allTextContents()).map(s => s.trim());
-  const closeSheet = async () => { if (await sheet.isVisible()) await press('닫기'); };
   const openSources = async () => { await closeSheet(); await page.locator('#srcOpen').click(); await sheet.locator('h2').waitFor(); if (await sheet.locator('h2').textContent() !== '자료') await press('목록으로'); await title('자료'); };
   const openMaking = async () => { await closeSheet(); await page.locator('#makeOpen').click(); await title('만들기'); };
   const asked = n => until(`대화 ${n}번째 답`, async () => calls('ask_talk').length === n && last('ask_talk').reply && await page.locator('#now h2').count());
@@ -129,7 +37,7 @@ async function flow() {
 
   let broken = false;
   const run = async (name, work) => {
-    step = name;
+    at.step = name;
     try { if (broken) { broken = false; await seed(Number(name[0])); check('앞 단계가 멈춰 준비해 둔 상태에서 시작함', true); } await work(); }
     catch (e) { broken = true; check('끝까지 감', false, String(e.message).split('\n').slice(0, 6).join(' / ')); await shot(`${name[0]}-멈춤`).catch(() => {}); }
   };
@@ -298,13 +206,10 @@ async function flow() {
     }
   });
 
-  step = '전체'; check('화면 오류, CSP 위반, 밖으로 나간 요청이 없음', !troubles.length, troubles.join('\n'));
+  at.step = '전체'; check('화면 오류, CSP 위반, 밖으로 나간 요청이 없음', !troubles.length, troubles.join('\n'));
   const refused = standin.log.filter(e => e.error); check('대역이 거절한 요청이 없음', !refused.length, refused.map(e => `${e.command}: ${JSON.stringify(e.error)}`).join('\n'));
   await close();
-  fs.writeFileSync(path.join(OUT, 'requests.json'), JSON.stringify(standin.log, null, 1));
-  fs.writeFileSync(path.join(OUT, 'result.json'), JSON.stringify({ seconds: (Date.now() - began) / 1000, results, troubles }, null, 1));
-  for (const r of results) console.log(`${r.ok ? '맞음' : '다름'}  ${r.step} | ${r.name}${r.ok ? '' : `\n      ${r.detail.slice(0, 1200)}`}`);
-  console.log(`${results.filter(r => r.ok).length}/${results.length}, ${((Date.now() - began) / 1000).toFixed(1)}초`);
+  report(OUT, standin, results, troubles, began);
 }
 function seeded() {
   const id = 'bseed', piece = (p, n, picked) => ({ id: `p${n + 1}`, ...p, picked, edit: null, allowed: picked ? ['Claude Code'] : [] });
@@ -327,8 +232,9 @@ async function checkTools() {
     assert.deepEqual([...shape.fields].sort(), [...body.matchAll(/^    (?:pub )?(\w+): /gm)].map(m => m[1]).sort(), `${file}의 ${name}`);
   }
   // 흐름에서 찾는 글이 화면의 코드에 있는지
-  const ui = ['index.html', 'app.js', 'source.js', 'make.js'].map(f => read(`ui/${f}`)).join('\n'), code = fs.readFileSync(__filename, 'utf8'), body = code.slice(code.indexOf('async function flow'), code.indexOf('function seeded'));
-  const labels = [...body.matchAll(/(?:press|title|getByLabel)\('([^']+)'|name: '([^']+)'/g)].map(m => m[1] || m[2]);
+  const ui = ['index.html', 'app.js', 'source.js', 'make.js', 'chat.js'].map(f => read(`ui/${f}`)).join('\n');
+  const flowOf = file => read(`tools/screen-test/${file}`).split('async function flow')[1].split('function seeded')[0], body = flowOf('run.js') + flowOf('run-chat.js');
+  const labels = [...body.matchAll(/(?:(?<!keyboard\.)press|title|getByLabel)\('([^']+)'|name: '([^']+)'/g)].map(m => m[1] || m[2]).filter(label => !/\d/.test(label));
   for (const label of new Set(labels)) assert.ok(ui.includes(label), `화면에 없는 글: ${label}`);
   // 준비해 둔 상태를 대역의 규칙으로 읽고, 보내기, 중단, 되살리기를 거친다.
   const s = newStandin(), { id, data, kept, draft } = seeded(), ok = async (c, a) => { const r = await s.invoke(c, a); assert.equal(r.err, undefined, `${c}: ${JSON.stringify(r.err)}`); return r.ok; };
@@ -343,7 +249,7 @@ async function checkTools() {
   const troubles = [], pageHtml = '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="c.css"><div id="sheet"><button id="b" aria-label="가린 단추">가</button><label>이름<input id="n"></label><p id="low">흐린 글</p><p id="ok">또렷한 글</p><div id="e">옛 글</div></div><div id="cover"></div><script src="c.js"></script><script>window.bad = 1</script>';
   const css = 'body{background:#fff}#low{color:#bbb}#b{position:absolute;left:300px;top:0}#cover{position:absolute;left:290px;top:0;width:90px;height:60px;background:#000}#e{width:200px}';
   const js = "document.getElementById('e').ondblclick = e => { e.target.contentEditable = 'plaintext-only'; e.target.focus(); getSelection().selectAllChildren(e.target); };";
-  const { page, shot, close } = await open(s, name => ({ 'index.html': pageHtml, 'c.css': css, 'c.js': js })[name] ?? null, troubles);
+  const { page, shot, close } = await open(s, name => ({ 'index.html': pageHtml, 'c.css': css, 'c.js': js })[name] ?? null, troubles, OUT);
   try {
     assert.equal(await page.evaluate(() => window.bad), undefined, 'CSP가 줄 안 스크립트를 막아야 한다');
     await page.waitForTimeout(100); assert.ok(troubles.some(t => t.startsWith('CSP: script-src')), `CSP 위반을 받아야 한다 ${troubles}`);
@@ -357,6 +263,6 @@ async function checkTools() {
     fs.mkdirSync(OUT, { recursive: true }); const count = troubles.length; await shot('check');
     assert.equal(troubles.length, count, `그림을 찍다가 위반이 생김 ${troubles.slice(count)}`);
   } finally { await close(); }
-  console.log(`도구 확인을 마침. 명령 ${names.length}개, 찾는 글 ${new Set(labels).size}개, ${webkit.name()}`);
+  console.log(`도구 확인을 마침. 명령 ${names.length}개, 찾는 글 ${new Set(labels).size}개, webkit`);
 }
 (CHECK_ONLY ? checkTools() : flow()).catch(e => { console.error(e); process.exit(1); });

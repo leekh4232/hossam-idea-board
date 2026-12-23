@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ai;
+mod export;
 mod past;
 mod store;
 
@@ -18,6 +19,8 @@ fn main() {
     #[cfg(target_os = "macos")]
     let builder = builder.menu(mac_menu);
     builder
+        .plugin(tauri_plugin_dialog::init())
+        .manage(export::Picked::default())
         .invoke_handler(tauri::generate_handler![
             store::move_old_board,
             store::list_topics,
@@ -31,6 +34,8 @@ fn main() {
             ai::stop_ai,
             past::find_past,
             past::stop_past,
+            export::pick_export,
+            export::write_export,
         ])
         .build(tauri::generate_context!())
         .expect("앱을 시작하지 못함")

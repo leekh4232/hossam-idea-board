@@ -8,7 +8,7 @@
   --shadow:0 1px 1px rgba(24,42,50,.14),0 14px 22px -12px rgba(24,42,50,.38); --lift:0 4px 6px rgba(24,42,50,.16),0 26px 36px -14px rgba(24,42,50,.5);
   --f-ui:"Pretendard","Noto Sans CJK KR","Noto Sans KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif; --f-title:var(--f-ui); --title-size:17px; --title-weight:700}
 [data-skin=chalk]{
-  --wall:#2b4639; --wall-img:radial-gradient(60% 40% at 22% 30%,rgba(255,255,255,.07),transparent 70%),radial-gradient(50% 45% at 78% 66%,rgba(255,255,255,.055),transparent 72%),linear-gradient(#2f4b3e,#263f34);
+  --wall:#2b4639; --wall-img:radial-gradient(60% 40% at 22% 30%,rgba(255,255,255,.07),rgba(255,255,255,0) 70%),radial-gradient(50% 45% at 78% 66%,rgba(255,255,255,.055),rgba(255,255,255,0) 72%),linear-gradient(#2f4b3e,#263f34);
   --wall-ink:#eef3e8; --chrome:#38291f; --chrome-2:#4b382b; --chrome-ink:#f5ecdf; --chrome-sub:#c9b5a1; --chrome-line:#5f4938;
   --accent:#f0cd6a; --on-accent:#2e2206; --focus:#f0cd6a; --bad:#ffb39c;
   --n1:#f1e2ac; --t1:#5f4808; --n2:#ebbfab; --t2:#74301a; --n3:#c4dab4; --t3:#2c5124; --n4:#bcd2de; --t4:#204a60; --n5:#d9c5dd; --t5:#583064; --n6:#efe9dd; --t6:#4a4136;
@@ -167,6 +167,7 @@ button:disabled{cursor:default;opacity:.5}
 .skin[aria-pressed=true] i{outline:3px solid var(--sel);outline-offset:2px}
 .file{display:flex;align-items:center;gap:12px;width:calc(100% + 16px);margin:0 -8px;padding:9px 8px;border:0;border-radius:7px;background:transparent;text-align:left}
 .file:hover{background:var(--chrome-2)}
+.file b{width:46px}
 .file span{font-size:13px;color:var(--chrome-sub)}
 .toast{position:absolute;left:50%;top:72px;z-index:50;display:flex;align-items:center;gap:12px;padding:9px 16px;border-radius:9px;transform:translateX(-50%);background:var(--chrome);color:var(--chrome-ink);border:1px solid var(--chrome-line);box-shadow:0 14px 26px -12px rgba(0,0,0,.55)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}

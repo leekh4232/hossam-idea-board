@@ -20,6 +20,7 @@
       <button class="tb" id="undo" title="되돌리기 (⌘Z, Ctrl+Z)" aria-label="되돌리기"><svg class="ic" viewBox="0 0 20 20"><path d="M4 8h8a4.5 4.5 0 0 1 0 9H8M4 8l4-4M4 8l4 4"/></svg></button>
       <button class="tb" id="again" title="전체를 다시 묶기" aria-label="다시 묶기"><svg class="ic" viewBox="0 0 20 20"><path d="M16.5 8A7 7 0 0 0 4 6.500M3.500 12A7 7 0 0 0 16 13.500M4 3v3.500h3.500M16 17v-3.500h-3.500"/></svg><span class="lb">다시 묶기</span></button>
       <button class="tb" data-pop="skin" aria-expanded="false" aria-label="스킨"><svg class="ic" viewBox="0 0 20 20"><path d="M10 3a7 7 0 1 0 0 14c1.500 0 2-1 1.500-2-.6-1.300.2-2.500 1.700-2.500H15a2 2 0 0 0 2-2C17 6 14 3 10 3z"/><path d="M6.500 9.500h.01M9 6.500h.01M12.500 7h.01"/></svg><span class="lb">스킨</span></button>
+      <button class="tb" data-pop="export" aria-expanded="false" aria-label="내보내기"><svg class="ic" viewBox="0 0 20 20"><path d="M10 12.500V3M6.500 6.500 10 3l3.500 3.500M4 11v5.500h12V11"/></svg><span class="lb">내보내기</span></button>
       <button class="tb" data-pop="set" aria-expanded="false" title="설정" aria-label="설정"><svg class="ic" viewBox="0 0 20 20"><path d="M3 6h8M15 6h2M3 14h2M9 14h8"/><circle cx="13" cy="6" r="2"/><circle cx="7" cy="14" r="2"/></svg></button>
     </div>
   </header>
@@ -52,6 +53,13 @@
 
   <aside class="pop" id="pop-boards" hidden aria-label="주제 목록"><h2>주제</h2><button class="small" id="newBoard">새 주제 시작</button><div class="sift"><input id="boardFind" aria-label="주제 찾기" placeholder="주제와 글에서 찾기" autocomplete="off" spellcheck="false"><select id="boardSort" aria-label="정렬"><option value="new">최근순</option><option value="name">이름순</option></select></div><div id="boards"></div></aside>
   <aside class="pop" id="pop-skin" hidden aria-label="스킨"><h2>스킨</h2><div class="skins" id="skins"></div></aside>
+  <aside class="pop" id="pop-export" hidden aria-label="내보내기"><h2>내보내기</h2>
+    <label class="opt"><input type="checkbox" id="withTalk"><span>대화도 함께 넣기<small>보드 뒤에 질문과 답을 차례로 붙임. MD와 HTML에만 적용</small></span></label>
+    <button class="file" data-x="md"><b>MD</b><span>그룹은 제목, 글은 목록으로 저장</span></button>
+    <button class="file" data-x="html"><b>HTML</b><span>브라우저로 여는 읽기용 문서</span></button>
+    <button class="file" data-x="png"><b>PNG</b><span>지금 보는 보기와 스킨으로 보드 전체</span></button>
+    <button class="file" data-x="pdf"><b>PDF</b><span>지금 보는 보기와 스킨으로 보드 전체</span></button>
+  </aside>
   <aside class="pop" id="pop-set" hidden aria-label="설정"><h2>설정</h2>
     <h3>바로 적은 글을 AI가 정리하는 때</h3>
     <label class="opt"><input type="radio" name="when" value="auto" checked><span>입력을 멈추면 모아서<small>3초 동안 새 글이 없으면 한꺼번에 정리</small></span></label>
@@ -67,5 +75,6 @@
 </main>
 
 <script src="app.js"></script>
+<script src="export.js"></script>
 </body>
 </html>

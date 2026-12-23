@@ -61,6 +61,9 @@ struct Group {
 /// 질문을 만들 때 보낸 발췌 하나. 근거로 든 것이면 그때 보낸 글도 있어, 사본을 지운 뒤에도 뜻이 통한다.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct SentPiece {
+    /// 자료의 번호. 없으면 어느 자료였는지 모르는 것으로 본다.
+    #[serde(default)]
+    pub source: String,
     pub name: String,
     pub place: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -126,6 +129,9 @@ struct Turn {
 struct Talk {
     topic: String,
     skipped: Vec<String>,
+    /// 자료를 근거로 한 것이라, 그 자료를 보내는 동안만 AI에 알려 줄 넘긴 질문.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    skipped_sourced: Vec<Choice>,
     turns: Vec<Turn>,
     now: Option<Ask>,
     #[serde(default)]

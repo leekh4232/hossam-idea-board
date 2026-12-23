@@ -251,7 +251,7 @@ pub fn allowed(app: &AppHandle, topic: &str, ai: Ai) -> Result<Vec<Passage>, Str
     for source in sources.iter().filter(|source| source.using) {
         for piece in source.pieces.iter().filter(|piece| piece.picked && piece.allowed.contains(&ai)) {
             let (place, text) = piece.shown();
-            passages.push(Passage { name: source.alias.clone(), place: place.into(), text: text.into() });
+            passages.push(Passage { source: source.id.clone(), name: source.alias.clone(), place: place.into(), text: text.into() });
         }
     }
     Ok(passages)

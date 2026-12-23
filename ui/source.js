@@ -106,14 +106,14 @@ async function confirmPieces() {
 }
 async function toggleUsing(source) {
   const kept = await keep({ ...source, using: !source.using });
-  if (kept) say(kept.using ? '이 자료를 다시 참조합니다. 질문에 쓰려면 「보낼 내용 확인」을 다시 눌러 주세요' : '다음 질문부터 이 자료의 발췌를 보내지 않습니다. 사본과 보드는 그대로이고, 이미 나온 질문의 문장은 대화의 일부로 계속 전송될 수 있습니다', 8000);
+  if (kept) say(kept.using ? '이 자료를 다시 참조합니다. 질문에 쓰려면 「보낼 내용 확인」을 다시 눌러 주세요' : '다음 질문부터 이 자료의 발췌를 보내지 않습니다. 이 자료를 근거로 한 앞의 질문도 문장을 빼고 보냅니다. 직접 적은 답과 보드는 그대로입니다', 8000);
 }
 async function removeSource(source) {
   const topic = cur;
   const done = await work('사본을 지우는 중', false, async () => { await invoke('delete_source', { topic, id: source.id }); return true; });
   if (!done) return;
   sources = sources.filter(s => s.id !== source.id); renderSheet();
-  say('사본을 지웠습니다. 원본과 보드, 이미 나온 질문과 그 근거의 발췌는 그대로입니다', 6000);
+  say('사본을 지웠습니다. 원본과 보드, 화면의 대화는 그대로이고, 이 자료를 근거로 한 앞의 질문은 문장을 빼고 보냅니다', 8000);
 }
 // 화면에 보인 발췌만 보내도 된다고 적는다. 질문이 나와 있으면 미루고 자료를 근거로 새로 묻는다.
 async function useSources(ai, seen) {
@@ -257,7 +257,7 @@ function sourceEl(source) {
   if (from !== 'paste') row.append(button('btn', '직접 갱신', () => refresh(source)));
   row.append(button('btn', source.using ? '참조 중단' : '다시 참조', () => toggleUsing(source)));
   if (panel.removing === source.id) {
-    row.append(make('span', 'bad', '사본은 되살릴 수 없습니다. 이미 나온 질문에 근거로 붙은 발췌는 대화에 남습니다.'), button('btn', '지우기', () => { panel.removing = null; removeSource(source); }), button('btn', '취소', () => { panel.removing = null; renderSheet(); }));
+    row.append(make('span', 'bad', '사본은 되살릴 수 없습니다. 이미 나온 질문에 근거로 붙은 발췌는 이 컴퓨터의 대화에 남지만 더 보내지 않습니다.'), button('btn', '지우기', () => { panel.removing = null; removeSource(source); }), button('btn', '취소', () => { panel.removing = null; renderSheet(); }));
   } else row.append(button('btn', '사본 삭제', () => { panel.removing = source.id; renderSheet(); }));
   el.append(row);
   return el;

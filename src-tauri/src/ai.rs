@@ -1,6 +1,6 @@
 //! 이 컴퓨터의 Claude Code나 Codex를 한 번 불러 글을 묶거나 다음 질문을 받는다. 옵션의 근거는 tools/measure-ai/README.md에 있다.
 
-use crate::evidence::{self, Budget, Chosen};
+use crate::evidence::{self, Budget, Chosen, Passage};
 use crate::source;
 use crate::store::{Ask, Choice};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -54,6 +54,9 @@ const TALK_RECENT: usize = 5;
 const PAST_PROMPT: &str = include_str!("past-prompt.md");
 /// 자료의 발췌를 함께 보낼 때만 TALK의 지시문 뒤에 덧붙인다.
 const MATERIAL_PROMPT: &str = include_str!("material-prompt.md");
+/// 보내지 않는 자료를 근거로 한 질문의 자리에 넣는 말. 하나라도 넣었으면 그 지시문을 덧붙인다.
+const WITHHELD: &str = "(보내지 않는 자료를 근거로 한 질문)";
+const WITHHELD_PROMPT: &str = include_str!("withheld-prompt.md");
 /// 대화에서 한 번에 보낼 발췌의 양.
 const TALK_MATERIAL: Budget = Budget { chars: 8000, pieces: 12 };
 /// 자료를 보낼 때의 대화. 답 형식에 질문마다 근거의 번호(basis)를 더한 것만 다르다.
@@ -209,7 +212,11 @@ pub async fn ask_talk(
     let asked = past.map_or(0, |past| past.iter().filter(|work| work["ask"] == true).count());
     let mut more = if past.is_some() { PAST_PROMPT.to_string() } else { String::new() };
     let mut job = &TALK;
-    let material = choose_material(source::allowed(&app, &topic, ai)?, &request);
+    let passages = source::allowed(&app, &topic, ai)?;
+    if withhold(&mut request, &passages) {
+        more.push_str(WITHHELD_PROMPT);
+    }
+    let material = choose_material(passages, &request);
     if let Some(chosen) = &material {
         chosen.put_into(&mut request);
         more.push_str(MATERIAL_PROMPT);
@@ -225,8 +232,34 @@ pub async fn ask_talk(
     Ok(answer)
 }
 
+/// 문답과 넘긴 질문에는 근거로 든 발췌가 basis로 함께 온다. 그 가운데 지금 보내지 않는 것이 있으면
+/// 질문에 옮겨 적힌 내용도 나가지 않도록 문장을 뺀다. 문답의 문장을 뺐으면 true다.
+fn withhold(request: &mut Value, passages: &[Passage]) -> bool {
+    let stopped = |asked: &mut Value| {
+        let basis = asked.as_object_mut().and_then(|asked| asked.remove("basis"));
+        let sent = |cited: &Value| passages.iter().any(|p| cited["source"] == p.source && cited["text"] == p.text);
+        !basis.iter().filter_map(Value::as_array).flatten().all(sent)
+    };
+    if let Some(skipped) = request["skipped_questions"].as_array_mut() {
+        skipped.retain_mut(|asked| !stopped(asked));
+        for asked in skipped {
+            *asked = asked["question"].take();
+        }
+    }
+    let mut any = false;
+    let mut check = |turn: &mut Value| {
+        if stopped(turn) {
+            turn["question"] = json!(WITHHELD);
+            any = true;
+        }
+    };
+    request["recent_turns"].as_array_mut().into_iter().flatten().for_each(&mut check);
+    check(&mut request["latest"]);
+    any
+}
+
 /// 방금 한 답과 가장 가까운 것을 고르고, 주제와 앞의 문답은 덜 무겁게 본다.
-fn choose_material(passages: Vec<evidence::Passage>, request: &Value) -> Option<Chosen> {
+fn choose_material(passages: Vec<Passage>, request: &Value) -> Option<Chosen> {
     let mut about = vec![(&request["topic"], 1.0), (&request["latest"]["answer"], 3.0), (&request["latest"]["question"], 1.0)];
     let recent = request["recent_turns"].as_array().into_iter().flatten().rev().take(2);
     about.extend(recent.map(|turn| (&turn["answer"], 1.0)));

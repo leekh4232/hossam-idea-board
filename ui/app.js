@@ -64,7 +64,7 @@ const toFile = () => ({
   })),
   pending: state.pending.map(({ id, text, ai }) => ({ id, text, ai })),
   calls, draft: ans.value,
-  talk: talk.status === 'idle' ? null : { topic: talk.topic, skipped: talk.skipped, turns: talk.turns, now: talk.now, past: talk.past, queue: talk.queue },
+  talk: talk.status === 'idle' ? null : { topic: talk.topic, skipped: talk.skipped, skipped_sourced: talk.skipped_sourced, turns: talk.turns, now: talk.now, past: talk.past, queue: talk.queue },
 });
 function fromFile(f) {
   state = {
@@ -589,7 +589,7 @@ let talk, runs = 0, tickTimer = 0, draftTimer = 0, hintsOpen = false, nowKey = '
 let owed = false; // 대화를 기다리느라 미룬 정리가 있으면 true
 // status: idle(시작 전), ask(질문이 나와 있음), wait(AI를 기다림), fail(why에 까닭)
 // sourceFirst: 다음 질문은 자료를 근거로 받는다. 저장하지 않는다.
-const newTalk = () => ({ topic: '', skipped: [], turns: [], now: null, status: 'idle', why: null, since: 0, run: 0, call: 0, resumed: '', past: [], queue: [], sourceFirst: false });
+const newTalk = () => ({ topic: '', skipped: [], skipped_sourced: [], turns: [], now: null, status: 'idle', why: null, since: 0, run: 0, call: 0, resumed: '', past: [], queue: [], sourceFirst: false });
 const talkOn = () => app.dataset.way === 'talk';
 const isSplit = () => talkOn() && !!(state.groups.length || state.pending.length || talk.turns.some(t => t.done));
 const leftPad = () => isSplit() ? (innerWidth <= 1180 ? 380 : 440) : 0;
@@ -600,15 +600,17 @@ const lastTurn = () => talk.turns[talk.turns.length - 1];
 const openTurn = () => { const t = lastTurn(); return t && !t.done ? t : null; };
 const seconds = () => Math.floor((Date.now() - talk.since) / 1000) + '초';
 
+// 질문이 근거로 든 발췌. 앱이 사본과 견주어, 이제 보내지 않는 것이면 질문의 문장도 보내지 않는다.
+const basisOf = ({ material }) => material ? material.sent.filter(p => p.text).map(({ source, text }) => ({ source, text })) : [];
 // 보드의 그룹에 짧은 번호를 붙여 보낸다. groups는 답을 반영할 때 번호를 되돌리는 표다.
 function talkRequest() {
   const fresh = openTurn(), groups = new Map();
   const board = state.groups.map((g, n) => { const id = `g${n + 1}`; groups.set(id, { id: g.id, name: g.name }); return { id, name: g.name, notes: g.items.map(i => i.text) }; });
   const request = {
     topic: talk.topic || state.title, board,
-    recent_turns: talk.turns.filter(t => t !== fresh).map(t => ({ question: t.ask.question, answer: t.answer })),
-    latest: fresh && { question: fresh.ask.question, answer: fresh.answer },
-    skipped_questions: talk.skipped,
+    recent_turns: talk.turns.filter(t => t !== fresh).map(t => ({ question: t.ask.question, answer: t.answer, basis: basisOf(t.ask) })),
+    latest: fresh && { question: fresh.ask.question, answer: fresh.answer, basis: basisOf(fresh.ask) },
+    skipped_questions: [...talk.skipped.map(question => ({ question })), ...talk.skipped_sourced.map(q => ({ question: q.question, basis: basisOf(q) }))],
   };
   if (talk.past.length) request.past_work = talk.past.map(({ title, from, lines, fresh: isNew }) => ({ title, from, lines, ask: isNew && !fresh }));
   // 자료의 발췌는 앱이 사본에서 골라 더한다.
@@ -676,7 +678,8 @@ function answer() {
   ans.value = ''; grow(); callTalk(); ans.focus();
 }
 function otherQuestion() {
-  talk.skipped.push(talk.now.question);
+  const { question, material } = talk.now;
+  if (basisOf(talk.now).length) talk.skipped_sourced.push({ question, hints: [], material }); else talk.skipped.push(question);
   const o = talk.now.others[0];
   if (!o && !talk.queue.length) { callTalk(); return ans.focus(); }
   talk.now = o ? { ...o, reflect: '', others: talk.now.others.slice(1) } : talk.queue.shift(); talk.resumed = ''; hintsOpen = false; renderTalk(); ans.focus();

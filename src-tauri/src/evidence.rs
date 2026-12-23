@@ -8,6 +8,8 @@ use std::cmp::Reverse;
 
 /// 보낼 발췌 하나. 이름과 위치와 글이 사람이 확인한 그대로다.
 pub struct Passage {
+    /// 자료의 번호.
+    pub source: String,
     pub name: String,
     pub place: String,
     pub text: String,
@@ -92,6 +94,7 @@ impl Chosen {
     pub fn cite(&self, numbers: &[i64]) -> Material {
         let numbered = self.passages.iter().zip(1i64..);
         let sent = numbered.map(|(passage, n)| SentPiece {
+            source: passage.source.clone(),
             name: passage.name.clone(),
             place: passage.place.clone(),
             text: numbers.contains(&n).then(|| passage.text.clone()),

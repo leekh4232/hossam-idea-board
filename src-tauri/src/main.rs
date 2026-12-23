@@ -1,0 +1,57 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod ai;
+mod store;
+
+fn main() {
+    let builder = tauri::Builder::default();
+    // 창이 둘이면 서로의 보드 파일을 덮어쓴다. macOS는 Finder가 막아 준다.
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        use tauri::Manager;
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
+    }));
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(mac_menu);
+    builder
+        .invoke_handler(tauri::generate_handler![
+            store::load_board,
+            store::save_board,
+            store::load_settings,
+            store::save_settings,
+            ai::installed_ais,
+            ai::ask_ai,
+        ])
+        .run(tauri::generate_context!())
+        .expect("앱을 시작하지 못함");
+}
+
+/// 기본 메뉴에서 실행 취소만 뺀다. 메뉴에 있으면 ⌘Z가 화면에 닿지 않아 보드를 되돌릴 수 없다.
+#[cfg(target_os = "macos")]
+fn mac_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{MenuBuilder, SubmenuBuilder};
+    let main = SubmenuBuilder::new(app, "Hossam Idea Board")
+        .about(None)
+        .separator()
+        .hide()
+        .hide_others()
+        .show_all()
+        .separator()
+        .quit()
+        .build()?;
+    let edit = SubmenuBuilder::new(app, "편집")
+        .cut()
+        .copy()
+        .paste()
+        .select_all()
+        .build()?;
+    let window = SubmenuBuilder::new(app, "윈도우")
+        .minimize()
+        .fullscreen()
+        .close_window()
+        .build()?;
+    MenuBuilder::new(app).items(&[&main, &edit, &window]).build()
+}

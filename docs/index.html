@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hossam Idea Board</title>
+<meta name="description" content="AI의 질문에 답하며 생각을 꺼내고, 포스트잇 보드와 마인드맵에서 다듬어 문서와 슬라이드로 잇는 무료 맥·윈도우 앱입니다.">
+<link rel="canonical" href="https://hib.hossam.kr/">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="ko_KR">
+<meta property="og:url" content="https://hib.hossam.kr/">
+<meta property="og:title" content="Hossam Idea Board">
+<meta property="og:description" content="AI의 질문에 답하며 생각을 꺼내고, 포스트잇 보드와 마인드맵에서 다듬어 문서와 슬라이드로 잇는 무료 맥·윈도우 앱입니다.">
+<meta property="og:image" content="https://hib.hossam.kr/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#f0f3f2" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#10151c" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<main>
+<div class="hero">
+  <header class="wrap top">
+    <a class="brand" href="/"><img src="icon.svg" width="34" height="34" alt="">Hossam Idea Board</a>
+    <nav aria-label="주요 메뉴"><a href="#talk">대화</a><a href="#board">보드</a><a href="#source">자료</a><a href="#make">만들기</a><a href="#uses">쓰임새</a><a href="#install">설치</a></nav>
+  </header>
+  <section class="wrap">
+    <div class="pitch">
+      <div>
+        <h1>묻고 답하며 채우는 생각 보드</h1>
+        <p class="lead">주제를 적으면 AI가 한 번에 하나씩 묻습니다. 답에서 나온 생각은 포스트잇으로 보드에 붙고, 다듬은 보드는 문서와 슬라이드로 이어집니다.</p>
+        <div class="actions"><a class="btn" href="https://github.com/leekh4232/hossam-idea-board/releases/latest/download/hossam-idea-board-macos-arm64.dmg">맥용 내려받기</a><a class="btn" href="https://github.com/leekh4232/hossam-idea-board/releases/latest/download/hossam-idea-board-windows-x64-setup.exe">윈도우용 내려받기</a></div>
+      </div>
+      <p class="need"><b>먼저 필요한 것: Claude Code나 Codex</b>둘 가운데 하나를 이 컴퓨터에 설치하고 로그인해 두어야 합니다. API 키 없이 그 로그인을 그대로 쓰며, 적은 글은 고른 AI의 회사(Anthropic이나 OpenAI)로 전송됩니다.</p>
+    </div>
+    <figure>
+      <div class="app" role="img" aria-label="왼쪽에는 AI의 질문과 답이, 오른쪽 보드에는 모임 방식, 책 고르기, 첫 모임, 걱정으로 묶인 포스트잇 네 장이 있는 예시 화면">
+        <div class="bar"><b>동네 도서관 북클럽 준비</b><span class="seg"><span class="on">대화하기</span><span>바로 적기</span></span><span class="seg"><span class="on">포스트잇</span><span>마인드맵</span></span></div>
+        <div class="split">
+          <div class="talk">
+            <div><p class="q">첫 모임에서 가장 피하고 싶은 장면은 무엇인가요?</p><p class="a">어색하게 자기소개만 하다 끝나는 거요. 책에서 고른 문장을 하나씩 읽으면 좋겠어요.</p><p class="got"><span>보드에 붙임</span><span class="bit c4">고른 문장으로 인사</span><span class="bit c2">어색한 자기소개</span></p></div>
+            <div class="now"><p class="q">문장으로 시작하면 말문이 쉽게 열리겠네요.</p><strong>세 번째 모임부터 사람이 줄어든다면 무엇 때문일까요?</strong><p class="type">떠오르는 대로 적어 보세요<br><span>예시 보기</span><span>다른 질문</span><span>지난 작업</span></p></div>
+          </div>
+          <div class="board"><div class="notes">
+            <div class="group c3"><b>모임 방식</b><ul><li>격주 목요일 저녁</li><li>한 권을 두 번에 나눠 읽기</li><li>온라인 참여도 허용</li></ul></div>
+            <div class="group c1"><b>책 고르기</b><ul><li>후보 세 권을 놓고 투표</li><li>200쪽 안팎</li></ul></div>
+            <div class="group c4"><b>첫 모임</b><ul><li>고른 문장으로 인사</li><li>다음 책 함께 정하기</li></ul></div>
+            <div class="group c2"><b>걱정</b><ul><li>어색한 자기소개</li><li>한두 사람에게 몰리는 말</li></ul></div>
+          </div></div>
+        </div>
+      </div>
+      <figcaption>예시 화면. 앱의 모양을 옮겨 그린 것이고 내용은 지어낸 것입니다.</figcaption>
+    </figure>
+  </section>
+</div>
+
+<section id="talk">
+  <div class="wrap">
+    <div class="head"><h2>생각을 꺼내는 두 가지 방법</h2><p>무엇부터 적을지 막막하면 대화로, 이미 머릿속에 단어가 많으면 바로 적기로 시작합니다. 언제든 서로 바꿀 수 있습니다.</p></div>
+    <div class="two">
+      <div class="text">
+        <h3>대화하기</h3>
+        <p>AI가 앞의 답을 듣고 다음 질문을 고릅니다. 답에서 핵심만 뽑아 보드에 바로 붙이고, 어느 답에서 나왔는지도 남깁니다.</p>
+        <ul class="list"><li>한 번에 하나씩 나오는 질문</li><li>말이 막힐 때의 「예시 보기」와 「다른 질문」</li><li>방금 한 답을 다시 쓰는 「이 답 고치기」</li><li>다시 열면 멈춘 질문부터 이어지는 대화</li></ul>
+        <h3>바로 적기</h3>
+        <p>단어든 문장이든 한 줄씩 쏟아 넣으면 AI가 비슷한 것끼리 묶고 이름을 붙입니다. 정리하는 때는 입력을 멈출 때, 버튼을 누를 때, 한 줄마다 가운데 고릅니다.</p>
+      </div>
+      <figure>
+        <div class="sheet">
+          <small>쏟아 넣은 단어</small>
+          <p class="chips"><span>주차 자리</span><span>현수막 문구</span><span>비 오면?</span><span>아이들 체험</span><span>동네 카페 협찬</span><span>의자 40개</span><span>사진 담당</span><span>실내 대체 장소</span></p>
+          <small>AI가 묶은 모습</small>
+          <div class="notes">
+            <div class="group c3"><b>장소와 준비물</b><ul><li>주차 자리</li><li>의자 40개</li></ul></div>
+            <div class="group c2"><b>날씨 대비</b><ul><li>비 오면?</li><li>실내 대체 장소</li></ul></div>
+            <div class="group c1"><b>알리기</b><ul><li>현수막 문구</li><li>사진 담당</li></ul></div>
+            <div class="group c4"><b>함께할 거리</b><ul><li>아이들 체험</li><li>동네 카페 협찬</li></ul></div>
+          </div>
+        </div>
+        <figcaption>예시 화면. 마을 장터를 준비하는 상황을 지어냈습니다.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="tint" id="board">
+  <div class="wrap">
+    <div class="head"><h2>포스트잇과 마인드맵</h2><p>같은 내용을 두 가지 모양으로 봅니다. 글을 끌어 다른 묶음으로 옮기고, 빈 곳에 놓아 새 묶음을 만들고, 이름을 직접 고칩니다. 직접 옮긴 글과 직접 지은 이름은 AI가 바꾸지 않습니다. 아래에서 보기와 스킨을 바꿔 보세요.</p></div>
+    <figure>
+      <div class="app" id="demo">
+        <div class="bar"><b>주말 텃밭 시작하기</b>
+          <div class="seg" role="group" aria-label="보기 방식"><button type="button" data-view="note" aria-pressed="true">포스트잇</button><button type="button" data-view="map" aria-pressed="false">마인드맵</button></div>
+          <div class="seg" role="group" aria-label="스킨"><button type="button" data-set="studio" aria-pressed="false">스튜디오</button><button type="button" data-set="chalk" aria-pressed="false">칠판</button><button type="button" data-set="night" aria-pressed="false">밤</button><button type="button" data-set="mono" aria-pressed="false">모노</button></div>
+        </div>
+        <div class="board stage"><div class="notes">
+          <div class="root">주말 텃밭 시작하기</div>
+          <article class="group c3"><h4>심을 것</h4><ul><li>상추와 깻잎</li><li>방울토마토 네 포기</li><li>가을에는 무</li></ul></article>
+          <article class="group c1"><h4>돌보는 때</h4><ul><li>토요일 아침 물 주기</li><li>한 달에 한 번 거름</li></ul></article>
+          <article class="group c4"><h4>필요한 것</h4><ul><li>모종삽과 장갑</li><li>물뿌리개</li><li>지지대</li></ul></article>
+          <article class="group c2"><h4>걱정</h4><ul><li>휴가 때 물은 누가?</li><li>벌레가 생기면?</li></ul></article>
+        </div></div>
+      </div>
+      <figcaption>예시 화면. 단추로 보기 두 가지와 스킨 네 가지를 바꿀 수 있습니다.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section id="source">
+  <div class="wrap two flip">
+    <div class="text">
+      <h2>자료와 폴더를 근거로 한 대화</h2>
+      <p>참고할 자료를 넣으면 AI가 그 내용을 근거로 묻습니다. 질문 아래에는 근거로 든 글의 이름과 위치가 붙고, 누르면 원문이 펴집니다.</p>
+      <ul class="list"><li>MD, TXT, ipynb, PDF, docx 파일과 로그인 없이 볼 수 있는 웹페이지</li><li>폴더 하나를 등록해 하위 폴더의 파일까지 한 번에 보는 목록</li><li>낱말로 찾는 관련된 글</li><li>더해지고 바뀌고 없어진 파일을 알려 주는 「다시 살피기」</li><li>AI로 보낼 글을 직접 고르고 고치는 「보낼 내용 확인」</li></ul>
+      <p>원본 파일은 읽기만 합니다. 고른 글만 근거로 쓰고, 언제든 참조를 멈출 수 있습니다.</p>
+    </div>
+    <figure>
+      <div class="sheet">
+        <small>등록한 폴더: 안내 데스크 개선</small>
+        <div class="row"><i class="on"></i><p>설문/방문객-의견.md<small>대기 시간, 12~18줄</small></p></div>
+        <div class="row"><i class="on"></i><p>기록/6월-회의.docx<small>안내문 위치</small></p></div>
+        <div class="row"><i></i><p>통계/요일별-방문.ipynb<small>설명 셀 3</small></p></div>
+        <strong>방문객이 가장 오래 멈추는 곳이 번호표 앞이라면, 그 자리에서 무엇을 먼저 알려 줘야 할까요?</strong>
+        <small>근거: 설문/방문객-의견.md, 대기 시간</small>
+        <blockquote>번호표를 뽑고도 어느 창구로 가야 하는지 몰라 다시 물었다는 의견이 많았다.</blockquote>
+      </div>
+      <figcaption>예시 화면. 파일과 의견은 지어낸 것입니다.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="head"><h2>지난 작업과 AI 채팅의 재활용</h2><p>전에 AI와 나눈 이야기를 처음부터 다시 설명하지 않아도 됩니다.</p></div>
+    <div class="makes">
+      <div><h3>지난 작업</h3><p>이 컴퓨터에 남은 Claude Code와 Codex의 작업 기록에서 지금 주제와 관련된 것을 찾아 보여 줍니다. 고른 작업만 다음 질문에 활용합니다.</p></div>
+      <div><h3>AI 채팅 가져오기</h3><p>ChatGPT나 Claude에서 내려받은 대화, MD와 TXT 파일, 복사한 글을 읽습니다. 묶음이면 제목과 날짜를 보고 대화 하나를 고릅니다.</p></div>
+      <div><h3>핵심 정리</h3><p>긴 대화를 핵심 생각, 결정, AI 제안, 남은 질문으로 나눕니다. 항목마다 원문을 펴 견주어 보고 맞는 것만 보드에 붙입니다.</p></div>
+      <div><h3>남은 질문에서 이어 가기</h3><p>그때 풀지 못한 질문을 골라 답하면 새 아이디어로 이어집니다. 지금 주제에 더하거나 새 주제로 시작합니다.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="tint" id="make">
+  <div class="wrap">
+    <div class="head"><h2>보드로 만드는 결과물</h2><p>보드, 자료, 대화의 답 가운데 쓸 것을 고르면 AI가 초안을 씁니다. 고친 내용은 그대로 보관되고, 복사하거나 MD 파일로 저장합니다.</p></div>
+    <div class="two">
+      <div class="text">
+        <h3>AI 작업 프롬프트</h3><p>정리한 생각을 다른 AI에 맡길 지시문으로 바꿉니다.</p>
+        <h3>마크다운 문서</h3><p>제안서나 계획서처럼 읽는 사람이 결정할 수 있는 글을 씁니다.</p>
+        <h3>Slidev 슬라이드</h3><p>장마다 제목과 본문, 발표 노트를 갖춘 <a href="https://sli.dev">Slidev</a>용 마크다운을 만듭니다.</p>
+        <h3>Slidev 이어 쓰기</h3><p>만들던 슬라이드 폴더를 등록하면 여러 파일로 나뉜 장까지 차례대로 읽고, 마지막 장 뒤에 이어질 슬라이드를 앞의 말투에 맞춰 씁니다. 원본은 고치지 않습니다.</p>
+      </div>
+      <figure>
+        <div class="sheet">
+          <small>마크다운 문서 초안</small>
+          <strong>안내 데스크 개선 제안</strong>
+          <p>번호표 앞에 창구 안내를 붙입니다. <mark>원문 근거 1</mark></p>
+          <p>안내문은 두 문장을 넘기지 않습니다. <mark class="c1">AI 제안</mark></p>
+          <p>바꾸는 날짜는 아직 정하지 않았습니다. <mark class="c2">미정</mark></p>
+          <blockquote>원문 근거 1: 설문/방문객-의견.md, 대기 시간</blockquote>
+        </div>
+        <figcaption>예시 화면. 근거가 있는 문장, AI가 더한 문장, 정하지 않은 것이 나뉘어 보입니다.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="head"><h2>내보내기</h2><p>보드를 앱 밖에서도 쓸 수 있게 네 가지 형식으로 저장합니다. MD와 HTML에는 대화도 함께 넣을 수 있습니다.</p></div>
+    <div class="formats">
+      <div><b>MD</b><p>묶음은 제목, 글은 목록인 문서</p></div>
+      <div><b>HTML</b><p>브라우저로 여는 읽기용 문서</p></div>
+      <div><b>PNG</b><p>지금 보는 모양과 스킨 그대로의 그림</p></div>
+      <div><b>PDF</b><p>보드 전체를 담은 한 쪽</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="tint" id="uses">
+  <div class="wrap">
+    <div class="head"><h2>쓰임새 예시</h2></div>
+    <div class="uses">
+      <article class="group c1"><h3>수업과 특강 준비</h3><p>다룰 내용을 대화로 꺼내 묶고 슬라이드 초안까지 만듭니다. 다음 시간에는 지난 슬라이드 뒤에 이어 씁니다.</p></article>
+      <article class="group c3"><h3>기획서의 첫 문단</h3><p>흩어진 메모를 바로 적기로 쏟아 묶고, 정하지 못한 것이 표시된 문서로 바꿉니다.</p></article>
+      <article class="group c4"><h3>회의록에서 찾는 다음 할 일</h3><p>회의록과 설문이 든 폴더를 등록하고, 그 내용을 근거로 놓친 점을 질문받습니다.</p></article>
+      <article class="group c2"><h3>길어진 AI 채팅 정리</h3><p>며칠 동안 나눈 대화에서 결정과 남은 질문만 골라 보드에서 다시 시작합니다.</p></article>
+      <article class="group c4"><h3>글쓰기의 뼈대</h3><p>쓰고 싶은 이야기를 묻고 답하며 모은 뒤, 마인드맵에서 순서를 잡습니다.</p></article>
+      <article class="group c1"><h3>개발 작업의 지시문</h3><p>만들 기능의 조건과 걱정을 정리해, 코딩하는 AI에 붙여 넣을 프롬프트로 만듭니다.</p></article>
+    </div>
+  </div>
+</section>
+
+<section id="install">
+  <div class="wrap">
+    <div class="head"><h2>내려받기와 설치</h2><p>무료 오픈소스 앱입니다. 설치한 뒤 설정에서 Claude Code와 Codex 가운데 쓸 AI를 고릅니다. 유료 서명이 없어 처음 열 때 경고가 뜨니, 아래 단추로 받은 파일일 때만 이 방법으로 여세요.</p></div>
+    <div class="install">
+      <div>
+        <h3>맥</h3><p>Apple 실리콘(M1 이후)과 macOS 13.3 이상에서 씁니다.</p>
+        <a class="btn" href="https://github.com/leekh4232/hossam-idea-board/releases/latest/download/hossam-idea-board-macos-arm64.dmg">맥용 dmg</a>
+        <ol class="list"><li>dmg를 열어 앱을 「응용 프로그램」 폴더로 이동</li><li>앱을 한 번 열고, 경고 창이 뜨면 휴지통으로 옮기지 않고 닫기</li><li>「시스템 설정」의 「개인정보 보호 및 보안」에서 「그래도 열기」 선택</li><li>다시 뜬 창에서 열기를 고르고 로그인 암호 입력</li></ol>
+      </div>
+      <div>
+        <h3>윈도우</h3><p>64비트 윈도우 10이나 11에서 쓰고, 관리자 권한 없이 설치합니다.</p>
+        <a class="btn" href="https://github.com/leekh4232/hossam-idea-board/releases/latest/download/hossam-idea-board-windows-x64-setup.exe">윈도우용 설치 파일</a>
+        <ol class="list"><li>받은 설치 파일 실행</li><li>「Windows의 PC 보호」 창이 뜨면 「추가 정보」를 누른 뒤 「실행」 선택</li><li>설치 화면의 안내에 따라 설치</li></ol>
+      </div>
+    </div>
+    <p class="after">더 있으면 좋을 기능이나 고칠 점은 <a href="https://github.com/leekh4232/hossam-idea-board/issues">GitHub 이슈</a>로 알려 주세요.</p>
+  </div>
+</section>
+</main>
+<footer><div class="wrap"><span>Hossam Idea Board</span><nav aria-label="관련 링크"><a href="https://github.com/leekh4232/hossam-idea-board">GitHub</a><a href="https://github.com/leekh4232/hossam-idea-board/releases">버전별 파일</a><a href="https://github.com/leekh4232/hossam-idea-board/issues">이슈</a><a href="https://github.com/leekh4232/hossam-idea-board/blob/main/LICENSE">AGPL-3.0 라이선스</a></nav></div></footer>
+<script>
+const demo = document.getElementById('demo'), stage = demo.querySelector('.stage');
+const press = (kind, button) => demo.querySelectorAll(`[data-${kind}]`).forEach(b => b.setAttribute('aria-pressed', b === button));
+demo.addEventListener('click', e => {
+  const button = e.target.closest('button'); if (!button) return;
+  const { view, set } = button.dataset;
+  if (view) { stage.classList.toggle('map', view === 'map'); press('view', button); }
+  else { demo.dataset.skin = set; press('set', button); }
+});
+demo.querySelector(matchMedia('(prefers-color-scheme: dark)').matches ? '[data-set=night]' : '[data-set=studio]').click();
+</script>
+</body>
+</html>

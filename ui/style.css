@@ -112,7 +112,6 @@ button:disabled{cursor:default;opacity:.5}
 .file{display:flex;align-items:center;gap:12px;width:calc(100% + 16px);margin:0 -8px;padding:9px 8px;border:0;border-radius:7px;background:transparent;text-align:left}
 .file:hover{background:var(--chrome-2)}
 .file span{font-size:13px;color:var(--chrome-sub)}
-.files{margin-top:10px}
 .toast{position:absolute;left:50%;top:72px;z-index:50;display:flex;align-items:center;gap:12px;padding:9px 16px;border-radius:9px;transform:translateX(-50%);background:var(--chrome);color:var(--chrome-ink);border:1px solid var(--chrome-line);box-shadow:0 14px 26px -12px rgba(0,0,0,.55)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 
@@ -177,6 +176,30 @@ button:disabled{cursor:default;opacity:.5}
 .box .btn:not(.main){border-color:transparent;padding:0 9px;color:var(--talk-sub)}
 .box .btn.main{margin-left:auto}
 .foot{flex:none;padding-top:10px;padding-bottom:14px;font-size:12px;line-height:18px;color:var(--talk-sub)}
+
+/* 지난 작업 고르기 */
+.past{display:flex;flex-direction:column;flex:1;min-height:0;padding-top:24px;padding-bottom:16px}
+[data-stage=start] .past{flex:0 1 auto}
+.past h2{margin:0;font:700 21px/31px var(--f-title);letter-spacing:-.015em}
+.past p{margin:6px 0 0;font-size:14px;line-height:22px;color:var(--talk-sub)}
+.find{width:100%;height:40px;padding:0 12px;border:1px solid var(--talk-line);border-radius:8px;background:transparent}
+.find::placeholder{color:var(--talk-sub);opacity:1}
+.past .find{flex:none;margin:14px 0 10px}
+.jobs{flex:1;min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--talk-line) transparent}
+.job{display:flex;gap:11px;padding:12px 10px;border-radius:9px;cursor:pointer}
+.job:hover,.job:has(:checked){background:var(--talk-2)}
+.job input{flex:none;width:16px;height:16px;margin:3px 0 0;accent-color:var(--talk-ink)}
+.job b{display:block;font-size:15px;line-height:22px}
+.job small{display:block;font-size:12px;line-height:18px;color:var(--talk-sub)}
+.job ul{margin:8px 0 0;padding-left:18px;font-size:13px;line-height:20px}
+.using{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px;font-size:12px;line-height:18px;color:var(--talk-sub)}
+.using button{padding:2px 8px;border:1px solid var(--talk-line);border-radius:5px;background:transparent;color:var(--talk-ink)}
+.using button:hover{text-decoration:line-through}
+.sift{display:flex;gap:6px;margin:12px 0 8px}
+.sift>*{height:34px;padding:0 9px;border:1px solid var(--chrome-line);border-radius:7px;background:var(--chrome-2);color:var(--chrome-ink);font:inherit;font-size:13px}
+.sift input{flex:1;min-width:0}
+.sift input::placeholder{color:var(--chrome-sub);opacity:1}
+#boards{max-height:320px;margin:0 -8px;padding:0 8px;overflow:hidden auto}
 
 /* AI가 정리한 글의 표시. 사람이 글을 고치면 사라진다 */
 .item .txt{display:inline}

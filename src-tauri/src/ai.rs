@@ -47,6 +47,8 @@ const TALK: Job = Job {
 };
 /// 대화에서 함께 보낼 앞의 문답과 넘긴 질문의 개수. 방금 한 답은 세지 않는다.
 const TALK_RECENT: usize = 5;
+/// 고른 지난 작업을 함께 보낼 때만 TALK의 지시문 뒤에 덧붙인다.
+const PAST_PROMPT: &str = include_str!("past-prompt.md");
 
 /// 이 번호까지의 호출은 멈춘다. 번호는 화면이 커지는 순서로 붙이므로, 멈추라는 말이 호출보다 먼저 닿아도 된다.
 static STOPPED: AtomicU64 = AtomicU64::new(0);
@@ -150,7 +152,7 @@ impl From<String> for Failure {
 /// request는 화면이 만든 {"groups": [...], "new_items": [...]}다.
 #[tauri::command]
 pub async fn ask_ai(app: AppHandle, ai: Ai, call: u64, request: Value) -> Result<Answer, Failure> {
-    let mut answer: Answer = ask(app, &GROUPING, ai, call, request).await?;
+    let mut answer: Answer = ask(app, &GROUPING, "", ai, call, request).await?;
     for group in &mut answer.new_groups {
         group.name = tidy(&group.name, 40);
     }
@@ -171,8 +173,11 @@ pub async fn ask_talk(
         }
     }
     let answered = !request["latest"].is_null();
-    let raw = ask(app, &TALK, ai, call, request).await?;
-    let answer = tidy_talk(raw, answered);
+    let past = request["past_work"].as_array();
+    let asked = past.map_or(0, |past| past.iter().filter(|work| work["ask"] == true).count());
+    let more = if past.is_some() { PAST_PROMPT } else { "" };
+    let raw = ask(app, &TALK, more, ai, call, request).await?;
+    let answer = tidy_talk(raw, answered, asked);
     if answer.ask.question.is_empty() {
         return Err(format!("{}가 다음 질문을 주지 않았습니다.", ai.label()).into());
     }
@@ -193,8 +198,16 @@ pub fn stop_all() {
     }
 }
 
+/// 이 앱이나 측정 도구가 AI에 보낸 글이면 true다.
+pub fn is_own_prompt(text: &str) -> bool {
+    [GROUPING, TALK].iter().any(|job| {
+        let first_line = job.prompt.lines().next().unwrap_or(job.prompt);
+        text.trim_start().starts_with(first_line)
+    })
+}
+
 /// 한 줄로 만들고 너무 길면 자른다.
-fn tidy(text: &str, max: usize) -> String {
+pub fn tidy(text: &str, max: usize) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if line.chars().count() <= max {
         return line;
@@ -208,7 +221,8 @@ fn tidy_list(texts: Vec<String>, count: usize) -> Vec<String> {
 }
 
 /// 지시문의 약속보다 많거나 긴 것만 잘라 쓴다. 모자란 것은 그대로 둔다.
-fn tidy_talk(raw: RawTalkAnswer, answered: bool) -> TalkAnswer {
+/// asked는 이번에 질문을 만들 지난 작업의 개수다. 있으면 others에 둘째 작업부터의 질문이 온다.
+fn tidy_talk(raw: RawTalkAnswer, answered: bool, asked: usize) -> TalkAnswer {
     let existing = raw.to_existing.into_iter().map(|g| (Some(g.group_id), None, g.notes));
     let new = raw.new_groups.into_iter().map(|g| (None, Some(tidy(&g.name, 40)), g.notes));
     let notes = existing
@@ -223,6 +237,7 @@ fn tidy_talk(raw: RawTalkAnswer, answered: bool) -> TalkAnswer {
         // 새 답이 없으면 붙일 글도 되짚는 말도 있을 수 없다.
         .take(if answered { 5 } else { 0 })
         .collect();
+    let max_others = if asked > 0 { asked - 1 } else { 3 };
     let others = raw.ask.others.into_iter().map(|other| Choice {
         question: tidy(&other.question, 300),
         hints: tidy_list(other.hints, 3),
@@ -230,10 +245,11 @@ fn tidy_talk(raw: RawTalkAnswer, answered: bool) -> TalkAnswer {
     TalkAnswer {
         notes,
         ask: Ask {
-            reflect: if answered { tidy(&raw.ask.reflect, 300) } else { String::new() },
+            reflect: if answered || asked > 0 { tidy(&raw.ask.reflect, 300) } else { String::new() },
             question: tidy(&raw.ask.question, 300),
             hints: tidy_list(raw.ask.hints, 3),
-            others: others.filter(|other| !other.question.is_empty()).take(3).collect(),
+            others: others.filter(|other| !other.question.is_empty()).take(max_others).collect(),
+            queued: None,
         },
     }
 }
@@ -264,11 +280,12 @@ impl Ai {
 async fn ask<T: DeserializeOwned + Send + 'static>(
     app: AppHandle,
     job: &'static Job,
+    more: &'static str,
     ai: Ai,
     call: u64,
     request: Value,
 ) -> Result<T, Failure> {
-    tauri::async_runtime::spawn_blocking(move || ask_and_wait(&app, job, ai, call, &request))
+    tauri::async_runtime::spawn_blocking(move || ask_and_wait(&app, job, more, ai, call, &request))
         .await
         .map_err(|e| Failure::from(e.to_string()))?
 }
@@ -276,6 +293,7 @@ async fn ask<T: DeserializeOwned + Send + 'static>(
 fn ask_and_wait<T: DeserializeOwned>(
     app: &AppHandle,
     job: &Job,
+    more: &str,
     ai: Ai,
     call: u64,
     request: &Value,
@@ -289,7 +307,7 @@ fn ask_and_wait<T: DeserializeOwned>(
         .map_err(|e| format!("AI를 부를 준비를 하지 못했습니다. {e}"))?;
     keep_only_basic_env(&mut command, &dirs);
 
-    let output = run(command, format!("{}{request}", job.prompt), job.timeout, call).map_err(|e| match e {
+    let output = run(command, format!("{}{more}{request}", job.prompt), job.timeout, call).map_err(|e| match e {
         RunError::Start(e) => format!("{}를 실행하지 못했습니다. {e}", ai.label()),
         RunError::Timeout => format!(
             "{}의 답이 {}초 안에 오지 않았습니다.",

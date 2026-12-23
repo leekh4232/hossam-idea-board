@@ -63,7 +63,7 @@ const toFile = () => ({
   })),
   pending: state.pending.map(({ id, text, ai }) => ({ id, text, ai })),
   calls, draft: ans.value,
-  talk: talk.status === 'idle' ? null : { topic: talk.topic, skipped: talk.skipped, turns: talk.turns, now: talk.now },
+  talk: talk.status === 'idle' ? null : { topic: talk.topic, skipped: talk.skipped, turns: talk.turns, now: talk.now, past: talk.past, queue: talk.queue },
 });
 function fromFile(f) {
   state = {
@@ -494,7 +494,7 @@ $('zIn').onclick = () => zoomAt(board.clientWidth / 2, board.clientHeight / 2, 1
 $('zOut').onclick = () => zoomAt(board.clientWidth / 2, board.clientHeight / 2, 1 / 1.2, true);
 $('zPct').onclick = () => fit();
 
-const isTyping = el => el.isContentEditable || el.matches('input,textarea');
+const isTyping = el => el.isContentEditable || el.matches('input,textarea,select');
 // 한글 자판에서는 key가 ㅋ일 수 있어 code도 본다.
 const isUndo = e => (e.metaKey || e.ctrlKey) && (e.key.toLowerCase() === 'z' || e.code === 'KeyZ');
 // 앱 메뉴에 실행 취소가 없어 글자 입력의 되돌리기도 직접 부른다.
@@ -516,7 +516,7 @@ const LOOSE_GROUP = '더 생각해 볼 것';
 let talk, runs = 0, tickTimer = 0, draftTimer = 0, hintsOpen = false, nowKey = '';
 let owed = false; // 대화를 기다리느라 미룬 정리가 있으면 true
 // status: idle(시작 전), ask(질문이 나와 있음), wait(AI를 기다림), fail(why에 까닭)
-const newTalk = () => ({ topic: '', skipped: [], turns: [], now: null, status: 'idle', why: null, since: 0, run: 0, call: 0, resumed: '' });
+const newTalk = () => ({ topic: '', skipped: [], turns: [], now: null, status: 'idle', why: null, since: 0, run: 0, call: 0, resumed: '', past: [], queue: [] });
 const talkOn = () => app.dataset.way === 'talk';
 const isSplit = () => talkOn() && !!(state.groups.length || state.pending.length || talk.turns.some(t => t.done));
 const leftPad = () => isSplit() ? (innerWidth <= 1180 ? 380 : 440) : 0;
@@ -537,25 +537,26 @@ function talkRequest() {
     latest: fresh && { question: fresh.ask.question, answer: fresh.answer },
     skipped_questions: talk.skipped,
   };
+  if (talk.past.length) request.past_work = talk.past.map(({ title, from, lines, fresh: isNew }) => ({ title, from, lines, ask: isNew && !fresh }));
   return { request, groups };
 }
 async function callTalk() {
   const mine = talk, run = ++runs;
   Object.assign(mine, { status: 'wait', why: null, now: null, since: Date.now(), run, call: 0, resumed: '' }); hintsOpen = false;
   clearInterval(tickTimer); tickTimer = setInterval(() => { if ($('sec')) $('sec').textContent = seconds(); }, 1000);
-  render(); renderTalk(true);
+  render(); renderTalk(true); findRelated();
   // 멈추거나, 다시 보내거나, 다른 주제로 옮기면 거짓이 된다. 그 뒤에 온 답은 버린다.
   const current = () => talk === mine && mine.run === run;
   while (current() && busy) await pause(100);
   if (!current()) return;
-  const { request, groups } = talkRequest();
+  const { request, groups } = talkRequest(), asked = openTurn() ? [] : freshPast();
   mine.call = nextCall(); calls++;
   let reply = null, why = null;
   try { reply = await invoke('ask_talk', { ai: conf.ai, call: mine.call, request }); } catch (e) { why = asFailure(e); }
   while (current() && drag) await pause(100);
   if (!current()) return;
   clearInterval(tickTimer);
-  if (reply) receiveTalk(reply, groups);
+  if (reply) receiveTalk(reply, groups, asked);
   else { Object.assign(mine, { status: 'fail', why }); render(); renderTalk(true); }
   afterTalk();
 }
@@ -566,7 +567,7 @@ function stopTalk() {
   Object.assign(talk, { status: 'fail', why: STOPPED, run: 0 });
 }
 function afterTalk() { if (owed) { owed = false; renderDock(); organize(); } }
-function receiveTalk(reply, groups) {
+function receiveTalk(reply, groups, asked) {
   const first = !isSplit(), old = new Set(allItems().map(i => i.id)), a = log.querySelector('.turn:last-child .a'), turn = openTurn();
   if (turn) {
     save(); turn.done = true;
@@ -577,7 +578,7 @@ function receiveTalk(reply, groups) {
     }
     if (!turn.notes.length) history.pop();
   }
-  Object.assign(talk, { status: 'ask', now: reply.ask });
+  Object.assign(talk, { status: 'ask', now: nextAsk(reply.ask, asked) });
   const from = new Map();
   if (a) { const r = a.getBoundingClientRect(), p = toWorld(r.left, r.top); for (const i of allItems()) if (!old.has(i.id)) from.set(i.id, p); }
   render({ from }); renderTalk(true);
@@ -601,8 +602,8 @@ function answer() {
 function otherQuestion() {
   talk.skipped.push(talk.now.question);
   const o = talk.now.others[0];
-  if (!o) { callTalk(); return ans.focus(); }
-  talk.now = { ...o, reflect: '', others: talk.now.others.slice(1) }; talk.resumed = ''; hintsOpen = false; renderTalk(); ans.focus();
+  if (!o && !talk.queue.length) { callTalk(); return ans.focus(); }
+  talk.now = o ? { ...o, reflect: '', others: talk.now.others.slice(1) } : talk.queue.shift(); talk.resumed = ''; hintsOpen = false; renderTalk(); ans.focus();
 }
 // 마지막 답을 입력 칸으로 되돌린다. 그 답에서 나온 글은 빼되, 사람이 고치거나 옮긴 글은 남긴다.
 function redo(t) {
@@ -612,6 +613,8 @@ function redo(t) {
     state.groups.forEach(g => { g.items = g.items.filter(keep); });
     state.groups = state.groups.filter(g => g.items.length); state.pending = state.pending.filter(keep);
   }
+  if (talk.now && talk.now.queued) talk.queue.unshift(talk.now);
+  talk.past = talk.past.filter(w => !w.fresh);
   talk.turns.pop(); hintsOpen = false;
   Object.assign(talk, { now: t.ask, status: 'ask', why: null, resumed: '' });
   // 기다리는 동안 미리 적어 둔 글이 있으면 되돌린 답 아래에 남긴다.
@@ -640,14 +643,18 @@ function renderTalk(toEnd) {
   app.dataset.stage = split || !talkOn() ? 'split' : 'start';
   $('wTalk').setAttribute('aria-pressed', talkOn()); $('wWrite').setAttribute('aria-pressed', !talkOn());
   const top = log.scrollTop;
-  log.hidden = !talk.turns.length && !split;
+  log.hidden = pastOpen || !talk.turns.length && !split; $('past').hidden = !pastOpen;
   log.replaceChildren(...talk.turns.map((t, n) => turnEl(t, n === talk.turns.length - 1)));
   log.scrollTop = toEnd ? log.scrollHeight : top;
-  renderNow();
-  const asking = status === 'ask';
-  $('compose').hidden = status === 'fail';
+  renderNow(); $('now').hidden = pastOpen;
+  if (pastOpen) renderPastNote();
+  const asking = status === 'ask', near = unused(related.get(cur) || []).length;
+  $('compose').hidden = pastOpen || status === 'fail';
   $('hint').hidden = !asking || !now.hints.length; $('hint').textContent = hintsOpen ? '예시 닫기' : '예시 보기'; $('hint').setAttribute('aria-expanded', hintsOpen);
   $('other').hidden = !asking;
+  $('pastOpen').hidden = !asking; $('pastOpen').textContent = near ? `지난 작업 ${near}` : '지난 작업';
+  $('using').hidden = !talk.past.length;
+  $('using').replaceChildren('참고하는 지난 작업', ...talk.past.map(w => { const b = button('', w.title, () => dropPast(w.id)); b.title = '누르면 더 참고하지 않습니다'; return b; }));
   ans.placeholder = status === 'wait' ? '기다리는 동안 다음 생각을 적어 둘 수 있습니다' : status === 'idle' && !split ? '예: 봄에 열 강의, 새 앱 아이디어, 이사 준비' : '떠오르는 대로 답해 보세요';
   $('send').textContent = status === 'wait' ? '기다리는 중' : status === 'idle' ? '시작하기' : '답하기';
   $('send').disabled = status === 'wait' || !ans.value.trim();
@@ -666,7 +673,7 @@ function renderNow() {
   } else if (status === 'wait') {
     const bones = make('div', 'bones'), row = make('div', 'row'), sec = make('b', '', seconds()); sec.id = 'sec';
     bones.append(make('i'), make('i'));
-    const line = make('p', '', `${conf.ai}가 ${openTurn() ? '답을 읽고 보드에 붙일 글을 고르는 중 ' : '다음 질문을 고르는 중 '}`); line.append(sec);
+    const line = make('p', '', `${conf.ai}가 ${openTurn() ? '답을 읽고 보드에 붙일 글을 고르는 중 ' : freshPast().length ? '지난 작업을 읽고 질문을 고르는 중 ' : '다음 질문을 고르는 중 '}`); line.append(sec);
     row.append(line, button('btn', '멈추기', () => { stopTalk(); render(); renderTalk(true); afterTalk(); }));
     box.append(bones, row);
   } else if (status === 'fail') {
@@ -676,6 +683,7 @@ function renderNow() {
     const again = button('btn' + (limit ? '' : ' main'), '다시 보내기', () => { callTalk(); ans.focus(); });
     const change = button('btn' + (limit ? ' main' : ''), `${swap}로 바꿔 보내기`, () => { setAi(swap); callTalk(); ans.focus(); });
     row.append(...(limit ? [change, again] : [again, change]), button('btn', '질문 없이 바로 적기', () => setWay('write'))); box.append(row);
+    if (freshPast().length && !openTurn()) row.append(button('btn', '지난 작업 없이 이어 가기', skipPast));
   } else {
     if (resumed || now.reflect) box.append(make('p', '', resumed || now.reflect));
     box.append(make('h2', '', now.question));
@@ -711,13 +719,112 @@ const focusInput = () => (talkOn() ? ans : inp).focus();
 function setWay(w) { app.dataset.way = w; render(); renderTalk(true); fit(); focusInput(); }
 $('wTalk').onclick = () => setWay('talk'); $('wWrite').onclick = () => setWay('write');
 
-/* ---------- 주제마다 보드 하나와 대화 하나 ---------- */
-let opening = 0;
-const blank = () => ({ title: '새 주제', skin: 'studio', groups: [], pending: [], calls: 0, draft: '', talk: null });
-function dayOf(millis) {
-  const d = new Date(millis);
-  return d.toDateString() === new Date().toDateString() ? '오늘' : `${d.getMonth() + 1}월 ${d.getDate()}일`;
+/* ---------- 지난 작업 ---------- */
+// 앱이 이 컴퓨터의 기록에서 찾는다. 「질문에 활용하기」를 누르기 전에는 아무것도 전송하지 않는다.
+let pastOpen = false, pastTimer = 0;
+const picked = new Map();     // 고른 작업의 번호 -> 작업
+const related = new Map();    // 주제의 번호 -> 그 주제와 관련된 작업. 앱을 끌 때까지만 기억한다
+let search = { run: 0, words: '', list: null, error: '' };  // 마지막 검색. 찾는 중이면 list가 null이다
+const pastWords = () => $('pastFind').value.trim();
+const freshPast = () => talk.past.filter(w => w.fresh);
+
+async function searchPast(words) {
+  const topicId = cur, run = nextCall();
+  search = { run, words, list: null, error: '' };
+  let list = [], error = '';
+  try { list = await invoke('find_past', { search: run, topic: talk.topic || state.title, words }); } catch (e) { error = `지난 작업을 찾지 못했습니다. ${e}`; }
+  if (search.run !== run) return;
+  // 보내는 날짜이기도 하므로 「오늘」이라고 적지 않는다.
+  search.list = list.map(({ id, title, place, modified, lines }) => ({ id, title, from: `${place}, ${dateOf(modified)}`, lines }));
+  search.error = error;
+  if (!words && !error) related.set(topicId, search.list);
+  if (pastOpen) renderPast();
+  renderTalk();
 }
+function stopSearch() {
+  clearTimeout(pastTimer); search = { run: nextCall(), words: '', list: [], error: '' };
+  invoke('stop_past', { search: search.run });
+}
+// 주제마다 한 번만 저절로 찾는다.
+function findRelated() {
+  if (talk.status === 'idle' || related.has(cur) || (!search.list && !search.words)) return;
+  searchPast('');
+}
+const unused = list => list.filter(w => !talk.past.some(o => o.id === w.id));
+function renderPast() {
+  const words = pastWords(), ready = words ? search.words === words && search.list : related.get(cur);
+  // 고른 작업은 찾는 말을 바꿔도 남겨, 보이지 않는 글이 전송되지 않게 한다.
+  const list = unused(ready || []), rest = [...picked.values()].filter(w => !list.some(o => o.id === w.id)), top = $('jobs').scrollTop;
+  $('jobs').replaceChildren(...[...rest, ...list].map(w => {
+    const el = make('label', 'job'), box = make('input'), body = make('span'), on = picked.has(w.id);
+    box.type = 'checkbox'; box.checked = on; box.dataset.p = w.id;
+    box.onchange = () => { if (box.checked) picked.set(w.id, w); else picked.delete(w.id); renderPast(); const again = $('jobs').querySelector(`[data-p="${CSS.escape(w.id)}"]`); if (again) again.focus(); };
+    body.append(make('b', '', w.title), make('small', '', w.from));
+    if (on) { const ul = make('ul'); ul.append(...w.lines.map(l => make('li', '', l))); body.append(make('small', '', '보낼 내용'), ul); }
+    el.append(box, body); return el;
+  }));
+  if (!list.length) $('jobs').append(make('p', '', search.error || (!ready ? '이 컴퓨터의 기록에서 찾는 중입니다. 기록이 많으면 조금 걸립니다.' : words ? '찾는 말이 든 작업이 없습니다.' : '이 주제와 관련된 작업을 찾지 못했습니다. 다른 말로 찾아 보세요.')));
+  $('jobs').scrollTop = top;
+  $('pastUse').disabled = !picked.size;
+  renderPastNote();
+}
+function renderPastNote() {
+  $('pastNote').textContent = picked.size ? `고른 ${picked.size}개의 제목, 출처와 「보낼 내용」이 ${conf.ai}를 거쳐 ${SENT[conf.ai]} 전송됩니다. 참고를 그만둘 때까지 답할 때마다 함께 보냅니다. 비밀번호나 토큰처럼 보이는 값은 (가림)으로 바꿨지만 빠진 것이 있을 수 있으니, 비밀번호나 개인정보가 없는지 확인해 주세요.` : '작업을 고르면 보낼 내용을 먼저 보여 줍니다.';
+}
+function showPast(on) {
+  pastOpen = on; picked.clear(); $('pastFind').value = ''; clearTimeout(pastTimer);
+  findRelated();
+  if (on) renderPast();
+  renderTalk(true); (on ? $('pastFind') : ans).focus();
+}
+// 고른 작업에서 나온 질문을 먼저 묻고, 답하지 않은 지금 질문은 그 뒤로 미룬다.
+function usePast() {
+  if (!picked.size || talk.status !== 'ask') return;
+  talk.past.push(...[...picked.values()].map(w => ({ ...w, fresh: true })));
+  talk.queue.unshift({ ...talk.now, queued: talk.now.queued || 'later' });
+  showPast(false); callTalk(); ans.focus();
+}
+function dropPast(id) {
+  talk.past = talk.past.filter(w => w.id !== id); talk.queue = talk.queue.filter(q => q.queued !== id); renderTalk();
+}
+// 지난 작업에서 질문을 받지 못했을 때, 미뤄 둔 원래 질문으로 돌아간다.
+function skipPast() {
+  talk.past = talk.past.filter(w => !w.fresh);
+  Object.assign(talk, { status: 'ask', why: null, now: talk.queue.shift() }); renderTalk(true); ans.focus();
+}
+// AI의 답에서 다음에 물을 것을 고른다. 차례를 기다리는 질문이 있으면 AI의 새 질문은 「다른 질문」으로 남긴다.
+function nextAsk({ reflect, question, hints, others }, asked) {
+  if (asked.length) {
+    const made = [{ question, hints }, ...others].slice(0, asked.length);
+    const queued = made.map((q, n) => ({ ...q, reflect: !n && reflect || `지난 작업 「${asked[n].title}」에서 나온 질문입니다.`, others: [], queued: asked[n].id }));
+    // 기다리는 동안 참고를 그만둔 작업의 질문은 묻지 않는다.
+    talk.queue.unshift(...queued.filter(q => talk.past.some(w => w.id === q.queued)));
+    asked.forEach(w => { w.fresh = false; });
+    return talk.queue.shift();
+  }
+  const waiting = talk.queue.shift();
+  if (!waiting) return { reflect, question, hints, others };
+  return { ...waiting, reflect: waiting.queued === 'later' ? reflect : waiting.reflect, others: [...waiting.others, { question, hints }] };
+}
+$('pastOpen').onclick = () => showPast(true); $('pastClose').onclick = () => showPast(false); $('pastUse').onclick = usePast;
+$('pastFind').addEventListener('input', () => {
+  clearTimeout(pastTimer);
+  const words = pastWords();
+  if (!words) findRelated();
+  // 글자마다 기록 전체를 다시 읽지 않도록 입력이 멈춘 뒤에 찾는다.
+  else if (words !== search.words) pastTimer = setTimeout(() => { searchPast(words); renderPast(); }, 400);
+  renderPast();
+});
+$('past').addEventListener('keydown', e => { if (e.key === 'Escape' && !composing(e)) { e.stopPropagation(); showPast(false); } });
+
+/* ---------- 주제마다 보드 하나와 대화 하나 ---------- */
+let opening = 0, shelf = [];
+const blank = () => ({ title: '새 주제', skin: 'studio', groups: [], pending: [], calls: 0, draft: '', talk: null });
+function dateOf(millis) {
+  const d = new Date(millis), year = d.getFullYear();
+  return `${year === new Date().getFullYear() ? '' : `${year}년 `}${d.getMonth() + 1}월 ${d.getDate()}일`;
+}
+const dayOf = millis => new Date(millis).toDateString() === new Date().toDateString() ? '오늘' : dateOf(millis);
 // 지금 주제를 다 저장했으면 true다. 저장하지 못한 채 다른 주제로 옮기면 쓴 글이 사라진다.
 async function saved() { persist(); await saving; return lastSaved !== ''; }
 async function openTopic(id, resumed = '') {
@@ -741,11 +848,12 @@ function show(id, topic, resumed = '') {
     if (busy) { stopCall(busy.call); busy = null; }
   }
   clearTimeout(timer); clearTimeout(draftTimer);
-  failed = null; owed = hintsOpen = false; history = [];
+  stopSearch(); picked.clear();
+  failed = null; owed = hintsOpen = pastOpen = false; history = [];
   cur = id; fromFile(topic); lastSaved = JSON.stringify(toFile());
   state.pending.forEach(i => tried.add(i.id));
   if (talk.status === 'ask' && talk.turns.length) talk.resumed = resumed;
-  render(); renderTalk(true); grow(); fit(false); focusInput();
+  render(); renderTalk(true); grow(); fit(false); focusInput(); findRelated();
 }
 async function listTopics() {
   await saved();
@@ -753,17 +861,24 @@ async function listTopics() {
   try { list = await invoke('list_topics'); } catch (e) { return say(String(e), 15000); }
   if (list.problems.length) say(list.problems.join(' '), 15000);
   // 아무것도 적지 않은 새 주제는 아직 파일이 없다.
-  if (!list.topics.some(t => t.id === cur)) list.topics.unshift({ id: cur, title: state.title, answers: 0, modified: Date.now() });
-  $('boards').replaceChildren(...list.topics.map(t => {
+  if (!list.topics.some(t => t.id === cur)) list.topics.unshift({ id: cur, title: state.title, answers: 0, modified: Date.now(), text: '' });
+  shelf = list.topics; renderTopics();
+}
+function renderTopics() {
+  const w = $('boardFind').value.trim().toLowerCase(), list = shelf.filter(t => `${t.title}\n${t.text}`.toLowerCase().includes(w));
+  if ($('boardSort').value === 'name') list.sort((a, b) => a.title.localeCompare(b.title, 'ko'));
+  $('boards').replaceChildren(...list.map(t => {
     const el = button('file', '', () => openTopic(t.id)), s = make('span'); el.setAttribute('aria-current', t.id === cur);
     s.append(make('b', '', t.title), `답 ${t.answers}개, ${Date.now() - t.modified < 60000 ? '방금' : dayOf(t.modified)}`); el.append(s); return el;
   }));
+  if (!list.length) $('boards').append(make('p', '', '찾는 말이 든 주제가 없습니다.'));
 }
+$('boardFind').addEventListener('input', renderTopics); $('boardSort').onchange = renderTopics;
 $('newBoard').onclick = newTopic;
 
 /* ---------- 설정 ---------- */
 function closePops() { document.querySelectorAll('.pop').forEach(p => { p.hidden = true; }); document.querySelectorAll('[data-pop]').forEach(b => b.setAttribute('aria-expanded', 'false')); }
-function openPop(name) { const p = $('pop-' + name), was = !p.hidden; closePops(); if (was) return; if (name === 'boards') listTopics(); else showInstalled(); p.hidden = false; document.querySelector(`[data-pop=${name}]`).setAttribute('aria-expanded', 'true'); }
+function openPop(name) { const p = $('pop-' + name), was = !p.hidden; closePops(); if (was) return; if (name === 'boards') { $('boardFind').value = ''; listTopics(); } else showInstalled(); p.hidden = false; document.querySelector(`[data-pop=${name}]`).setAttribute('aria-expanded', 'true'); }
 document.querySelectorAll('[data-pop]').forEach(b => { b.onclick = () => openPop(b.dataset.pop); });
 document.querySelectorAll('input[name=when]').forEach(r => { r.onchange = () => { conf.when = r.value; saveSettings(); renderDock(); schedule(); }; });
 document.querySelectorAll('input[name=ai]').forEach(r => { r.onchange = () => { conf.ai = r.value; failed = null; saveSettings(); render(); }; });

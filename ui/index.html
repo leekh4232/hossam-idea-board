@@ -27,8 +27,16 @@
 
   <section class="talk" id="talk" aria-label="대화">
     <div class="log" id="log"></div>
+    <section class="past" id="past" hidden aria-label="지난 작업 고르기">
+      <h2>지난 작업에서 가져오기</h2>
+      <p>이 컴퓨터에 남은 Claude Code와 Codex 작업 기록에서 찾았습니다. 활용하기를 누르기 전에는 아무것도 전송하지 않습니다.</p>
+      <input class="find" id="pastFind" aria-label="지난 작업 찾기" placeholder="다른 말로 찾기" autocomplete="off" spellcheck="false">
+      <div class="jobs" id="jobs"></div>
+      <p id="pastNote"></p>
+      <div class="row"><button class="btn main" id="pastUse">질문에 활용하기</button><button class="btn" id="pastClose">닫기</button></div>
+    </section>
     <section class="now" id="now"></section>
-    <div class="compose" id="compose"><div class="box"><textarea id="ans" rows="1" aria-label="답" spellcheck="false"></textarea><div class="row"><button class="btn" id="hint" aria-expanded="false">예시 보기</button><button class="btn" id="other">다른 질문</button><button class="btn main" id="send" disabled>답하기</button></div></div></div>
+    <div class="compose" id="compose"><div class="using" id="using" hidden></div><div class="box"><textarea id="ans" rows="1" aria-label="답" spellcheck="false"></textarea><div class="row"><button class="btn" id="hint" aria-expanded="false">예시 보기</button><button class="btn" id="other">다른 질문</button><button class="btn" id="pastOpen">지난 작업</button><button class="btn main" id="send" disabled>답하기</button></div></div></div>
     <div class="foot" id="foot"></div>
   </section>
 
@@ -37,7 +45,7 @@
     <div class="line" id="line"><input id="inp" aria-label="아이디어 입력" autocomplete="off" spellcheck="false" placeholder="생각나는 대로 적고 Enter"><button class="go" id="go" disabled>정리하기</button></div>
   </div>
 
-  <aside class="pop" id="pop-boards" hidden aria-label="주제 목록"><h2>주제</h2><button class="small" id="newBoard">새 주제 시작</button><div class="files" id="boards"></div></aside>
+  <aside class="pop" id="pop-boards" hidden aria-label="주제 목록"><h2>주제</h2><button class="small" id="newBoard">새 주제 시작</button><div class="sift"><input id="boardFind" aria-label="주제 찾기" placeholder="주제와 글에서 찾기" autocomplete="off" spellcheck="false"><select id="boardSort" aria-label="정렬"><option value="new">최근순</option><option value="name">이름순</option></select></div><div id="boards"></div></aside>
   <aside class="pop" id="pop-set" hidden aria-label="설정"><h2>설정</h2>
     <h3>바로 적은 글을 AI가 정리하는 때</h3>
     <label class="opt"><input type="radio" name="when" value="auto" checked><span>입력을 멈추면 모아서<small>3초 동안 새 글이 없으면 한꺼번에 정리</small></span></label>

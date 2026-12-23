@@ -70,6 +70,20 @@ pub struct Ask {
     pub question: String,
     pub hints: Vec<String>,
     pub others: Vec<Choice>,
+    /// 차례를 기다렸다가 묻는 질문의 표시. 지난 작업의 번호이거나, 미뤄 둔 원래 질문이면 "later"다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queued: Option<String>,
+}
+
+/// 참고하기로 고른 지난 작업. 화면에 보인 글을 그대로 담아 그대로 보낸다.
+#[derive(Serialize, Deserialize)]
+struct PastWork {
+    id: String,
+    title: String,
+    from: String,
+    lines: Vec<String>,
+    /// 아직 이 작업에서 질문을 받지 않았으면 true다.
+    fresh: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -94,6 +108,10 @@ struct Talk {
     skipped: Vec<String>,
     turns: Vec<Turn>,
     now: Option<Ask>,
+    #[serde(default)]
+    past: Vec<PastWork>,
+    #[serde(default)]
+    queue: Vec<Ask>,
 }
 
 /// 기본값이 있는 칸은 첫 앱의 board.json에 없던 것이다.
@@ -111,12 +129,24 @@ pub struct Topic {
     talk: Option<Talk>,
 }
 
+impl Topic {
+    fn text(&self) -> String {
+        let groups = self.groups.iter().flat_map(|group| {
+            [&group.name].into_iter().chain(group.items.iter().map(|item| &item.text))
+        });
+        let texts = groups.chain(self.pending.iter().map(|item| &item.text));
+        texts.map(String::as_str).collect::<Vec<_>>().join("\n")
+    }
+}
+
 #[derive(Serialize)]
 struct Summary {
     id: String,
     title: String,
     answers: usize,
     modified: u64,
+    /// 목록에서 찾을 때 쓸 그룹 이름과 글.
+    text: String,
 }
 
 #[derive(Serialize)]
@@ -180,6 +210,7 @@ pub fn list_topics(app: AppHandle) -> Result<TopicList, String> {
         match load::<Topic>(&path) {
             Ok(Loaded { data: Some(topic), .. }) => list.topics.push(Summary {
                 id: id.to_string(),
+                text: topic.text(),
                 title: topic.title,
                 answers: topic.talk.map_or(0, |talk| talk.turns.len()),
                 modified: modified_millis(&path).unwrap_or_default(),

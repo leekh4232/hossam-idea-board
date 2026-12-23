@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ai;
+mod past;
 mod store;
 
 fn main() {
@@ -28,6 +29,8 @@ fn main() {
             ai::ask_ai,
             ai::ask_talk,
             ai::stop_ai,
+            past::find_past,
+            past::stop_past,
         ])
         .build(tauri::generate_context!())
         .expect("앱을 시작하지 못함")

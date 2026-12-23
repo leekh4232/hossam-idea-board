@@ -48,4 +48,3 @@ python3 tools/measure-talk/measure.py
 - 모델마다 상황별 1번이라 우연한 차이와 실력 차이의 구분 불가
 - 동시 실행의 영향. 걸리는 시간 대부분이 서버의 답을 기다리는 시간이라 작을 것으로 보지만 재지 않음. Claude의 두 모델은 같은 구독을 동시에 씀
 - Codex만 `~/.codex/AGENTS.md`의 전역 지침을 함께 읽어 OpenAI로 보냄
-- 이 도구의 실행 확인 전

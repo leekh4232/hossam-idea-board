@@ -374,3 +374,16 @@ button:disabled{cursor:default;opacity:.5}
 .feedback footer{position:sticky;bottom:0;margin-top:12px;padding:2px 0 16px;border-top:1px solid var(--talk-line);background:var(--talk)}
 .feedback footer .row{margin-top:10px}
 [data-skin=mono] :is(.feedback,.feedback .warn,.feedback .card){border-radius:0}
+
+/* ---------- 상태표시줄 ---------- */
+/* .app의 아래에 따로 자리를 잡아, 줄이 늘어도 대화 칸과 보드의 단추를 가리지 않는다. */
+.status{position:relative;z-index:45;flex:none;display:flex;align-items:flex-start;gap:12px;padding:3px 12px;background:var(--chrome);color:var(--chrome-sub);border-top:1px solid var(--chrome-line);font-family:var(--f-ui);font-size:12px;line-height:18px}
+.status :focus-visible{outline:2px solid var(--accent);outline-offset:-1px}
+#aiNow{flex:none;display:flex;align-items:center;gap:4px;height:24px;padding:0 6px;border:0;border-radius:6px;background:transparent;color:var(--chrome-ink);font-weight:600}
+#aiNow:hover,#aiNow[aria-expanded=true]{background:var(--chrome-2)}
+#aiNow .ic{width:14px;height:14px}
+#usage{display:flex;flex-wrap:wrap;gap:0 14px;min-width:0;margin:0;padding:3px 0;font-variant-numeric:tabular-nums}
+#pop-ai{top:auto;right:auto;bottom:calc(100% + 6px);left:8px;width:240px;max-height:none;padding:8px 16px}
+#pop-ai small{display:block;font-size:12px;line-height:18px}
+#pop-ai [aria-checked=true] b::after{content:" (사용 중)";font-weight:400}
+[data-skin=mono] :is(#aiNow,#pop-ai .file){border-radius:0}

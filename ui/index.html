@@ -70,8 +70,8 @@
     <label class="opt"><input type="radio" name="when" value="button"><span>「정리하기」를 누를 때만<small>AI 사용량이 가장 적음</small></span></label>
     <label class="opt"><input type="radio" name="when" value="each"><span>한 줄 넣을 때마다<small>바로 묶이지만 AI 사용량이 가장 많음</small></span></label>
     <h3>연결할 AI</h3>
-    <label class="opt"><input type="radio" name="ai" value="Claude Code" checked><span>Claude Code<small id="has-claude"></small></span></label>
-    <label class="opt"><input type="radio" name="ai" value="Codex"><span>Codex<small id="has-codex"></small></span></label>
+    <label class="opt"><input type="radio" name="ai" value="Claude Code" checked><span>Claude Code<small class="has-claude"></small></span></label>
+    <label class="opt"><input type="radio" name="ai" value="Codex"><span>Codex<small class="has-codex"></small></span></label>
     <p>바로 적은 글과 대화의 답은 고른 AI 회사의 서버로 전송됩니다. 직접 옮긴 글과 직접 지은 이름은 AI가 바꾸지 않습니다.</p>
     <h3>이 앱에 불편한 점이 있을 때</h3>
     <button class="small" id="feedbackOpen">불편한 점 보내기</button>
@@ -90,6 +90,14 @@
   <div class="toast" id="toast" hidden></div>
   <div class="sr" id="live" aria-live="polite"></div>
 </main>
+<footer class="status" id="status" data-skin="studio" aria-label="상태표시줄">
+  <button id="aiNow" data-pop="ai" aria-expanded="false" aria-haspopup="menu" title="사용할 AI 바꾸기"><span id="aiName"></span><svg class="ic" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 12.500 10 7.500l5 5"/></svg></button>
+  <p id="usage"></p>
+  <div class="pop" id="pop-ai" hidden role="menu" aria-label="사용할 AI">
+    <button class="file" role="menuitemradio" data-ai="Claude Code"><span><b>Claude Code</b><small class="has-claude"></small></span></button>
+    <button class="file" role="menuitemradio" data-ai="Codex"><span><b>Codex</b><small class="has-codex"></small></span></button>
+  </div>
+</footer>
 
 <script src="app.js"></script>
 <script src="export.js"></script>
@@ -98,5 +106,6 @@
 <script src="chat.js"></script>
 <script src="folder.js"></script>
 <script src="feedback.js"></script>
+<script src="usage.js"></script>
 </body>
 </html>

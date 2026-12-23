@@ -269,7 +269,8 @@ pub fn forget_folder(app: AppHandle, topic: String, id: String) -> Result<(), St
 }
 
 fn scan(app: &AppHandle, topic: &str, mut folder: Folder) -> Result<Folder, String> {
-    settle(&mut folder, walk(Path::new(&folder.root))?);
+    let walk = walk(Path::new(&folder.root))?;
+    settle(&mut folder, walk);
     store::save(&store::kept_file(app, FOLDERS, topic, &folder.id)?, &folder)?;
     Ok(folder)
 }

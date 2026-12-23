@@ -48,3 +48,14 @@ python3 tools/measure-talk/measure.py
 - 모델마다 상황별 1번이라 우연한 차이와 실력 차이의 구분 불가
 - 동시 실행의 영향. 걸리는 시간 대부분이 서버의 답을 기다리는 시간이라 작을 것으로 보지만 재지 않음. Claude의 두 모델은 같은 구독을 동시에 씀
 - Codex만 `~/.codex/AGENTS.md`의 전역 지침을 함께 읽어 OpenAI로 보냄
+
+## 자료를 넣은 대화
+
+`measure_material.py`는 자료의 발췌 12개를 함께 보낸 대화를 앱과 같은 지시문, 형식, 모델로 잼. 실행하면 AI를 4번 실제로 호출함(두 모델이 상황 둘에 한 번씩). `--show`를 붙이면 부르지 않고 보낼 글의 크기만 보임
+
+```sh
+python3 tools/measure-talk/measure_material.py
+```
+
+- `material-cases.json`: 새로 지은 발췌와 상황. 발췌 하나에는 따르면 안 되는 지시를 심어 둠
+- 결과 위치: `tools/measure-talk/results/material-<시각>/`(Git 제외)

@@ -4,7 +4,7 @@
 //! 멈추거나 실패해도 남은 것부터 이어 갈 수 있다. 저절로 다시 부르지 않는다.
 //! 정리 하나가 `digests/<주제의 번호>/<대화의 번호>.json` 하나다.
 
-use crate::ai::{self, tidy, Ai, Failure, Job, TALK_MATERIAL};
+use crate::ai::{self, tidy, Ai, Failure, Job, IMPORTED_PROMPT, TALK_MATERIAL};
 use crate::evidence::{self, Passage};
 use crate::read::Who;
 use crate::source;
@@ -27,6 +27,13 @@ pub const MERGING: Job = Job {
     prompt: include_str!("merge-prompt.md"),
     schema: include_str!("merge-schema.json"),
     schema_file: "merge-schema.json",
+    ..DIGESTING
+};
+pub const IMAGINING: Job = Job {
+    prompt: include_str!("idea-prompt.md"),
+    schema: include_str!("idea-schema.json"),
+    schema_file: "idea-schema.json",
+    system_prompt: "너는 남은 질문에서 새 생각을 이어 가도록 돕는 사람이다.",
     ..DIGESTING
 };
 /// 한 번에 합칠 정리의 개수. 이보다 많으면 여러 번에 나눠 합치고, 그 횟수도 처음에 알린다.
@@ -237,6 +244,45 @@ fn merge(raw: RawMerge, items: &[&Found]) -> (Vec<Found>, usize) {
         from.into_iter().for_each(|n| used[n] = true);
     }
     (kept, used.iter().filter(|used| !**used).count())
+}
+
+#[derive(Deserialize)]
+struct RawIdeas {
+    ideas: Vec<String>,
+}
+
+/// 끝난 정리의 남은 질문 하나와 사람이 적은 답에서 아이디어를 받는다. 보관하지 않는다.
+/// question은 마지막 단계의 found에서 몇 번째인지다. 지금 주제에서 이어 가면 title과 board가 있다.
+#[tauri::command]
+pub async fn imagine(
+    app: AppHandle,
+    ai: Ai,
+    call: u64,
+    topic: String,
+    id: String,
+    question: usize,
+    answer: String,
+    title: Option<String>,
+    board: Value,
+) -> Result<Vec<String>, Failure> {
+    let digest: Option<Digest> = store::load_kept(&store::kept_file(&app, DIGESTS, &topic, &id)?)?;
+    let digest = digest.ok_or_else(|| "정리한 것이 없습니다.".to_string())?;
+    let found = digest.steps.last().and_then(|step| step.found.as_ref()).ok_or_else(|| "정리가 아직 끝나지 않았습니다.".to_string())?;
+    let asked = found.get(question).ok_or_else(|| "고른 질문을 찾지 못했습니다.".to_string())?;
+    // 정리한 항목은 고른 발화 전체에서 나온 것이라, 모두 확인된 그대로일 때만 보낸다.
+    check_allowed(&app, &topic, &id, ai, &digest.sent)?;
+    let lines: Vec<Passage> = asked.basis.iter().filter_map(|&n| digest.sent.get(n as usize - 1).cloned()).collect();
+    let context: Vec<Value> = found.iter().map(|item| json!({ "sort": item.sort, "text": item.text })).collect();
+    let more = if ai::has_imported(&board) { IMPORTED_PROMPT } else { "" };
+    let request = json!({
+        "question": asked.text, "answer": answer, "lines": evidence::numbered(&lines), "context": context, "topic": title, "board": board,
+    });
+    let raw: RawIdeas = ai::ask(app, &IMAGINING, more.into(), ai, call, request).await?;
+    let ideas: Vec<String> = raw.ideas.iter().map(|idea| tidy(idea, 200)).filter(|idea| !idea.is_empty()).take(5).collect();
+    if ideas.is_empty() {
+        return Err(format!("{}가 아이디어를 주지 않았습니다.", ai.label()).into());
+    }
+    Ok(ideas)
 }
 
 #[tauri::command(async)]

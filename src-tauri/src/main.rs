@@ -49,6 +49,7 @@ fn main() {
             digest::plan_digest,
             digest::run_digest,
             digest::list_digests,
+            digest::imagine,
             export::pick_export,
             export::write_export,
             make::make_draft,

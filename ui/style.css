@@ -277,6 +277,7 @@ button:disabled{cursor:default;opacity:.5}
 .item .txt{display:inline}
 .item .txt[contenteditable=plaintext-only]{display:block}
 .item .ai{display:inline-block;margin:0 0 0 6px;padding:0 4px;border:1px solid currentColor;border-radius:4px;background:transparent;color:var(--t);font-size:11px;line-height:14px;font-weight:700;vertical-align:1px}
+.item .ai{max-width:calc(100% - 6px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .item .ai:hover{background:var(--t);color:var(--c)}
 [data-skin=mono] .item .ai{border-radius:0}
 
@@ -334,6 +335,9 @@ button:disabled{cursor:default;opacity:.5}
 .said select{flex:none;height:28px;padding:0 6px;border:1px solid var(--talk-line);border-radius:6px;background:var(--talk);color:var(--talk-ink);font:inherit;font-size:13px}
 .sheet button.pick{width:100%;border:0;background:transparent;text-align:left}
 .sheet button.pick:hover{background:var(--talk-2)}
+/* 정리한 항목은 글이 길어 고르는 칸 옆에서 줄을 바꾼다 */
+.piece .found b{flex:1;min-width:min(220px,60%)}
+.sheet textarea.answer{height:96px}
 [data-skin=mono] .said select{border-radius:0}
 
 /* ---------- 만들기 ---------- */

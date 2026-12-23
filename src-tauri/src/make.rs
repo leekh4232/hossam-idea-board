@@ -3,8 +3,9 @@
 //! AI의 답은 절과 항목으로만 받는다. 마크다운은 화면(ui/make.js)이 짠다.
 //! 편집본 하나가 `drafts/<주제의 번호>/<편집본의 번호>.json` 하나다. 주제 파일과 따로 두는 까닭은 자료와 같다.
 
-use crate::ai::{self, tidy, Ai, Failure, Job};
+use crate::ai::{self, tidy, Ai, Failure, Job, IMPORTED_PROMPT};
 use crate::evidence::{self, Budget, Passage};
+use crate::read::Who;
 use crate::source;
 use crate::store::{self, Kept};
 use serde::{Deserialize, Serialize};
@@ -107,13 +108,14 @@ pub async fn make_draft(
     let request = json!({
         "kind": kind, "topic": title, "evidence": evidence::numbered(&passages), "undecided": undecided,
     });
-    let mut made: Made = ai::ask(app, &MAKING, String::new(), ai, call, request).await?;
+    let more = if passages.iter().any(|passage| passage.who.is_some()) { IMPORTED_PROMPT } else { "" };
+    let mut made: Made = ai::ask(app, &MAKING, more.into(), ai, call, request).await?;
     made.title = tidy(&made.title, 80);
     made.sections.truncate(20);
     for section in &mut made.sections {
         section.heading = tidy(&section.heading, 80);
-        tidy_items(&mut section.items, 12, passages.len());
-        tidy_items(&mut section.notes, 4, passages.len());
+        tidy_items(&mut section.items, 12, &passages);
+        tidy_items(&mut section.notes, 4, &passages);
     }
     made.sections.retain(|section| !section.items.is_empty());
     if made.sections.is_empty() {
@@ -122,13 +124,15 @@ pub async fn make_draft(
     Ok(made)
 }
 
-/// 보내지 않은 번호는 버린다. 남은 번호가 없으면 근거가 아니라 AI의 제안으로 본다.
-fn tidy_items(items: &mut Vec<Item>, count: usize, sent: usize) {
+/// 보내지 않은 번호는 버린다. 남은 번호가 없거나 과거의 AI 제안에 기댔으면 근거가 아니라 AI의 제안으로 본다.
+fn tidy_items(items: &mut Vec<Item>, count: usize, sent: &[Passage]) {
+    let from_ai = |n: &i64| sent[*n as usize - 1].who == Some(Who::Ai);
     for item in items.iter_mut() {
         item.text = tidy(&item.text, 600);
-        item.basis = if item.mark == Mark::Evidence { evidence::known(&item.basis, sent) } else { Vec::new() };
-        if item.mark == Mark::Evidence && item.basis.is_empty() {
+        item.basis = if item.mark == Mark::Evidence { evidence::known(&item.basis, sent.len()) } else { Vec::new() };
+        if item.mark == Mark::Evidence && (item.basis.is_empty() || item.basis.iter().any(from_ai)) {
             item.mark = Mark::Suggestion;
+            item.basis.clear();
         }
     }
     items.retain(|item| !item.text.is_empty());

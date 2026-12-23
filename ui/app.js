@@ -11,6 +11,7 @@ const KIND = {
   메모: '<path d="M3.500 8.500 6.500 11.500 12.500 4.500"/>',
 };
 const WHO = { me: '나', ai: 'AI', unknown: '불명' };  // 가져온 대화에서 말한 쪽
+const SPOKEN = { me: '내 말', ai: 'AI 제안', unknown: '발화자 불명' };  // 그 글을 보드에 넣었을 때의 표시
 const X = '<svg class="ic" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15"/></svg>';
 
 /* ---------- 상태 ---------- */
@@ -25,6 +26,11 @@ const pos = new Map(), els = new Map();
 const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const kindOf = s => /[?？]$|(까|나요|는가|는지|을지|ㄹ지)$/.test(s) ? '질문' : /(다|요|죠|자|네)[.!]?$/.test(s) && !/(필요|중요|개요)$/.test(s) && /\s/.test(s) ? '문장' : /\s/.test(s) && s.length > 9 ? '메모' : '단어';
 const newItem = text => ({ id: uid('i'), text, pinned: false, ai: false });
+// 가져온 대화의 글(imported)은 사람이 고쳐도 표시가 남고, 지금 AI로 보내도 된다고 확인한 것만 보낸다.
+const mayGo = i => !i.imported || i.imported.allowed.includes(conf.ai);
+const badgeOf = ({ ai, imported }) => imported ? `${SPOKEN[imported.who]} · ${imported.places[0]}${imported.places.length > 1 ? ` 외 ${imported.places.length - 1}곳` : ''}` : ai ? 'AI' : '';
+// 같은 글이어도 과거의 AI 제안과 내가 적은 것은 다른 글이다.
+const keyOf = ({ text, imported }) => JSON.stringify([text, imported ? imported.who : '']);
 const allItems = () => state.groups.flatMap(g => g.items);
 const groupOf = id => state.groups.find(g => g.items.some(i => i.id === id));
 // WebKit은 한글을 확정하는 Enter의 isComposing을 false로 주므로 keyCode도 본다.
@@ -61,9 +67,9 @@ const toFile = () => ({
   groups: state.groups.map(g => ({
     id: g.id, name: g.name, named_by: g.human ? 'human' : 'ai', color: g.color,
     note: { x: g.x, y: g.y }, map: { side: g.side },
-    items: g.items.map(({ id, text, pinned, ai }) => ({ id, text, pinned, ai })),
+    items: g.items.map(({ id, text, pinned, ai, imported }) => ({ id, text, pinned, ai, imported })),
   })),
-  pending: state.pending.map(({ id, text, ai }) => ({ id, text, ai })),
+  pending: state.pending.map(({ id, text, ai, imported }) => ({ id, text, ai, imported })),
   calls, draft: ans.value,
   talk: talk.status === 'idle' ? null : { topic: talk.topic, skipped: talk.skipped, skipped_sourced: talk.skipped_sourced, turns: talk.turns, now: talk.now, past: talk.past, queue: talk.queue },
 });
@@ -91,12 +97,12 @@ const cache = new Map();
 const probe = Object.assign(document.createElement('div'), { innerHTML: '<span class="txt"></span><button class="ai">AI</button>' });
 const probeT = Object.assign(document.createElement('div'), { className: 'probe-t' });
 world.append(probe, probeT);
-function sizeOf({ text, ai }, leaf) {
-  const key = `${leaf}${!!ai}${text}`;
+function sizeOf(item, leaf) {
+  const { text } = item, badge = badgeOf(item), key = `${leaf}${badge}\n${text}`;
   if (!cache.has(key)) {
     probe.className = 'item probe' + (leaf ? ' leaf' : '');
     probe.style.width = leaf ? 'max-content' : ITEM_W + 'px'; probe.style.maxWidth = leaf ? '260px' : 'none';
-    probe.firstChild.textContent = text; probe.lastChild.hidden = !ai;
+    probe.firstChild.textContent = text; probe.lastChild.textContent = badge; probe.lastChild.hidden = !badge;
     cache.set(key, { w: probe.offsetWidth + (leaf ? 1 : 0), h: probe.offsetHeight });
   }
   return cache.get(key);
@@ -178,7 +184,7 @@ function makeGroup(g) {
 function makeItem(i) {
   const el = document.createElement('div');
   el.dataset.i = i.id; el.tabIndex = 0;
-  el.innerHTML = '<svg class="ic kind" viewBox="0 0 16 16" aria-hidden="true"></svg><span class="txt"></span><button class="ai" title="AI가 정리한 글. 누르면 어느 답에서 나왔는지 보여 줌">AI</button><button class="del" title="지우기" aria-label="지우기" tabindex="-1">' + X + '</button>';
+  el.innerHTML = '<svg class="ic kind" viewBox="0 0 16 16" aria-hidden="true"></svg><span class="txt"></span><button class="ai"></button><button class="del" title="지우기" aria-label="지우기" tabindex="-1">' + X + '</button>';
   return el;
 }
 // from: 미분류에서 날아올 글의 처음 자리. fixed: 방금 놓아서 자리를 지킬 그룹.
@@ -206,8 +212,9 @@ function render({ from, fixed } = {}) {
       const kind = kindOf(i.text);
       it.firstChild.innerHTML = KIND[kind];
       if (it.children[1].contentEditable !== 'plaintext-only') it.children[1].textContent = i.text;
-      it.children[2].hidden = !i.ai;
-      it.setAttribute('aria-label', `${kind}${i.ai ? ', AI가 정리한 글' : ''}: ${i.text}`);
+      const badge = it.children[2]; badge.textContent = badgeOf(i); badge.hidden = !badge.textContent;
+      badge.title = i.imported ? `가져온 대화 「${i.imported.name}」의 ${i.imported.places.join(', ')}. 누르면 원문을 보여 줌` : 'AI가 정리한 글. 누르면 어느 답에서 나왔는지 보여 줌';
+      it.setAttribute('aria-label', `${kind}${i.imported ? `, 가져온 대화의 ${badge.textContent}` : i.ai ? ', AI가 정리한 글' : ''}: ${i.text}`);
       it.style.zIndex = n * 2 + 2;
       const start = from && from.get(i.id);
       if (born && start) { it.style.transition = 'none'; place(it, { ...pos.get(i.id), ...start }); void it.offsetWidth; it.style.transition = ''; }
@@ -236,7 +243,7 @@ function drawLinks() {
   for (const [id, p] of paths) if (!live.has(id)) { p.remove(); paths.delete(id); }
 }
 function renderDock() {
-  const n = state.pending.length, dropping = talkOn() && !!drag && drag.on && drag.type === 'item', tray = n || busy || failed || dropping;
+  const n = state.pending.length, ready = state.pending.filter(mayGo).length, dropping = talkOn() && !!drag && drag.on && drag.type === 'item', tray = n || busy || failed || dropping;
   $('again').disabled = !!busy || talk.status === 'wait' || !state.groups.length;
   $('dock').hidden = talkOn() && !tray; $('line').hidden = talkOn() && !n; inp.hidden = talkOn();
   $('tray').hidden = !tray;
@@ -252,9 +259,9 @@ function renderDock() {
   } else {
     h.innerHTML = '<b></b><span></span>';
     h.children[0].textContent = busy ? `${conf.ai}가 묶는 중` : n ? `미분류 ${n}` : '여기에 놓으면 미분류로 옮깁니다';
-    h.children[1].textContent = busy ? `글 ${busy.count}개` : owed ? '대화의 답이 오면 정리합니다' : conf.when === 'auto' && hasUntried() ? '입력을 멈추면 3초 뒤 정리합니다' : '';
+    h.children[1].textContent = busy ? `글 ${busy.count}개` : n > ready ? `「자료」에서 확인하기 전에는 보내지 않을 가져온 글 ${n - ready}개` : owed ? '대화의 답이 오면 정리합니다' : conf.when === 'auto' && hasUntried() ? '입력을 멈추면 3초 뒤 정리합니다' : '';
   }
-  $('go').disabled = !n || !!busy || owed; $('go').textContent = busy ? '묶는 중' : n ? `${n}개 정리하기` : '정리하기';
+  $('go').disabled = !ready || !!busy || owed; $('go').textContent = busy ? '묶는 중' : ready ? `${ready}개 정리하기` : '정리하기';
 }
 function say(text, ms = 3200) {
   $('live').textContent = text; $('toast').textContent = text; $('toast').hidden = false;
@@ -301,7 +308,9 @@ function add(text) {
   for (const l of lines) state.pending.push(newItem(l));
   render(); schedule();
 }
-const hasUntried = () => state.pending.some(i => !tried.has(i.id));
+const hasUntried = () => state.pending.some(i => !tried.has(i.id) && mayGo(i));
+// AI에 알려 줄 그룹. 보내면 안 되는 글은 빼고, 그런 글만 든 그룹은 이름도 알리지 않는다.
+const openGroups = () => state.groups.map(g => ({ ...g, items: g.items.filter(mayGo) })).filter(g => g.items.length);
 function schedule() {
   clearTimeout(timer);
   if (busy || failed || owed || !hasUntried()) return;
@@ -344,12 +353,13 @@ function targetGroup(target) {
 }
 async function organize() {
   clearTimeout(timer);
-  if (busy || !state.pending.length) return;
+  const ready = state.pending.filter(mayGo);
+  if (busy || !ready.length) return;
   // AI는 한 번에 하나만 부른다. 대화가 끝나면 afterTalk가 이어서 부른다.
   if (talk.status === 'wait') { owed = true; return renderDock(); }
-  const seen = new Set(allItems().map(i => i.text)), sent = [], doubles = [];
-  for (const i of state.pending) { (seen.has(i.text) ? doubles : sent).push(i); seen.add(i.text); tried.add(i.id); }
-  const targets = sent.length ? await askAi(state.groups, sent, organize) : new Map();
+  const seen = new Set(allItems().map(keyOf)), sent = [], doubles = [];
+  for (const i of ready) { (seen.has(keyOf(i)) ? doubles : sent).push(i); seen.add(keyOf(i)); tried.add(i.id); }
+  const targets = sent.length ? await askAi(openGroups(), sent, organize) : new Map();
   if (!targets) return;
 
   // 늦게 온 답은 아직 미분류에 있는 글에만 쓴다. 그동안 되돌렸거나 옮긴 것은 건드리지 않는다.
@@ -364,8 +374,9 @@ async function organize() {
     const g = targets.has(id) && targetGroup(targets.get(id));
     if (g) { g.items.push(take(id)); moved++; } else left++;
   }
-  for (const { id, text } of doubles) {
-    if (waiting(id) && [...allItems(), ...state.pending].some(i => i.id !== id && i.text === text)) { take(id); same++; }
+  for (const double of doubles) {
+    const { id } = double;
+    if (waiting(id) && [...allItems(), ...state.pending].some(i => i.id !== id && keyOf(i) === keyOf(double))) { take(id); same++; }
   }
   if (!moved && !same) history.pop();
   render({ from }); fitIfHidden(); schedule();
@@ -375,10 +386,10 @@ async function regroup() {
   if (busy || talk.status === 'wait') return;
   clearTimeout(timer);
   const home = new Map(), loose = [];
-  for (const g of state.groups) for (const i of g.items) if (!i.pinned) { home.set(i.id, g.id); loose.push(i); }
-  if (!loose.length) { say('모두 직접 옮긴 글이라 다시 묶을 글이 없습니다'); return schedule(); }
+  for (const g of state.groups) for (const i of g.items) if (!i.pinned && mayGo(i)) { home.set(i.id, g.id); loose.push(i); }
+  if (!loose.length) { say('모두 직접 옮겼거나 보내도 되는지 확인하지 않은 글이라 다시 묶을 글이 없습니다'); return schedule(); }
   // 사람이 손댄 그룹만 갈 곳으로 알려 준다. 나머지는 AI가 처음부터 새로 묶는다.
-  const kept = state.groups.map(g => ({ ...g, items: g.items.filter(i => i.pinned) })).filter(g => g.human || g.items.length);
+  const kept = openGroups().map(g => ({ ...g, items: g.items.filter(i => i.pinned) })).filter(g => g.human || g.items.length);
   const targets = await askAi(kept, loose, regroup);
   if (!targets) return;
 
@@ -604,9 +615,18 @@ const seconds = () => Math.floor((Date.now() - talk.since) / 1000) + '초';
 // 질문이 근거로 든 발췌. 앱이 사본과 견주어, 이제 보내지 않는 것이면 질문의 문장도 보내지 않는다.
 const basisOf = ({ material }) => material ? material.sent.filter(p => p.text).map(({ source, text }) => ({ source, text })) : [];
 // 보드의 그룹에 짧은 번호를 붙여 보낸다. groups는 답을 반영할 때 번호를 되돌리는 표다.
+// 가져온 대화의 글은 말한 쪽을 붙여 따로 담는다.
+function boardRequest() {
+  const groups = new Map();
+  const board = openGroups().map((g, n) => {
+    const id = `g${n + 1}`, imported = g.items.filter(i => i.imported).map(i => ({ speaker: WHO[i.imported.who], text: i.text }));
+    groups.set(id, { id: g.id, name: g.name });
+    return { id, name: g.name, notes: g.items.filter(i => !i.imported).map(i => i.text), ...(imported.length ? { imported } : {}) };
+  });
+  return { board, groups };
+}
 function talkRequest() {
-  const fresh = openTurn(), groups = new Map();
-  const board = state.groups.map((g, n) => { const id = `g${n + 1}`; groups.set(id, { id: g.id, name: g.name }); return { id, name: g.name, notes: g.items.map(i => i.text) }; });
+  const fresh = openTurn(), { board, groups } = boardRequest();
   const request = {
     topic: talk.topic || state.title, board,
     recent_turns: talk.turns.filter(t => t !== fresh).map(t => ({ question: t.ask.question, answer: t.answer, basis: basisOf(t.ask) })),
@@ -651,7 +671,7 @@ function receiveTalk(reply, groups, asked) {
   if (turn) {
     save(); turn.done = true;
     for (const { group_id, name, text } of reply.notes) {
-      if (allItems().some(i => i.text === text)) continue;
+      if (allItems().some(i => i.text === text && !i.imported)) continue;
       const to = group_id ? groups.get(group_id) : null, note = { id: uid('i'), text, group: to ? to.name : name || LOOSE_GROUP };
       note.group = putNote(note, to && to.id).name; turn.notes.push(note);
     }
@@ -799,6 +819,8 @@ function locate(id) {
   flash(els.get(id), isMap() ? -3 : 4);
 }
 function toSource(id) {
+  const { imported } = findNote(id);
+  if (imported) return showOrigin(imported);
   const t = talk.turns.find(o => o.notes.some(n => n.id === id));
   if (!t) return say('고치기 전의 답에서 나온 글이라 대화에 남아 있지 않습니다');
   if (!talkOn()) setWay('talk');

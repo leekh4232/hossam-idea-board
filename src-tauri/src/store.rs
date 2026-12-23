@@ -1,6 +1,7 @@
 //! 주제와 설정을 앱 데이터 폴더의 JSON으로 저장한다. 주제 하나가 파일 하나다.
 
 use crate::ai::Ai;
+use crate::read::Who;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::fs::{self, File};
@@ -30,6 +31,18 @@ struct MapPlace {
     side: i8,
 }
 
+/// 가져온 대화에서 고른 글의 표시. 사람이 글을 고쳐도 남아, 과거의 AI 제안이 내 생각으로 바뀌지 않는다.
+#[derive(Serialize, Deserialize)]
+struct Imported {
+    who: Who,
+    /// 대화의 번호와 제목, 원문의 위치.
+    chat: String,
+    name: String,
+    places: Vec<String>,
+    /// 보내도 된다고 사람이 확인한 AI.
+    allowed: Vec<Ai>,
+}
+
 #[derive(Serialize, Deserialize)]
 struct Item {
     id: String,
@@ -37,6 +50,8 @@ struct Item {
     pinned: bool,
     #[serde(default)]
     ai: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    imported: Option<Imported>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -45,6 +60,8 @@ struct PendingItem {
     text: String,
     #[serde(default)]
     ai: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    imported: Option<Imported>,
 }
 
 #[derive(Serialize, Deserialize)]

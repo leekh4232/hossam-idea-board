@@ -26,6 +26,8 @@ async function readChat(head) {
 
 /* ---------- 정리, 나누기, 재개 ---------- */
 const SORTS = { idea: '핵심 생각', decision: '결정', suggestion: 'AI 제안', question: '남은 질문' };
+const IMPORTED_GROUP = '가져온 대화';  // 대화의 제목이 확인 없이 다른 AI로 가지 않도록 제목을 쓰지 않는다
+const RAW_MAX = 300;  // 이보다 긴 발화는 포스트잇에 그대로 넣지 않는다
 const isPart = step => !step.parts.length;
 const leftSteps = d => d.steps.filter(s => !s.found);
 const isWhole = d => !leftSteps(d).length;
@@ -39,19 +41,21 @@ function digestButtons(source) {
   const start = button('btn main', '정리하기', () => toPlan(source)), d = digests.get(source.id); start.disabled = !source.using || !pickedOf(source).length;
   return d ? [button('btn main', '정리 보기', () => toDigest(d)), Object.assign(start, { className: 'btn', textContent: '새로 정리하기' })] : [start];
 }
-const toDigest = digest => go({ name: 'digest', digest });
+const toDigest = digest => go({ name: 'digest', digest, chosen: new Set() });
 async function toPlan(source) {
   const topic = cur, plan = await work('보낼 내용을 나누는 중', false, () => invoke('plan_digest', { topic, id: source.id }));
   if (plan) go({ name: 'plan', plan });
 }
+const isSure = d => pickedOf(chatOf(d)).every(isAllowed);
 // 다른 AI로 바꿨거나 확인이 지워졌으면 보낼 내용을 다시 확인받는다.
 function resume(digest) {
-  if (pickedOf(chatOf(digest)).every(isAllowed)) return runDigest(digest, conf.ai);
+  if (isSure(digest)) return runDigest(digest, conf.ai);
   go({ name: 'plan', plan: digest });
 }
 async function startDigest(plan, ai, seen) {
   if (!await allowSeen(ai, seen)) return;
-  toDigest(plan); runDigest(plan, ai);
+  toDigest(plan); if (isWhole(plan)) return;
+  follows.delete(plan.id); runDigest(plan, ai);
 }
 // 남은 단계를 하나씩 부른다. 끝난 단계는 앱이 바로 보관한다. 멈추거나 실패하면 거기서 끝내고 저절로 다시 부르지 않는다.
 async function runDigest(digest, ai) {
@@ -64,9 +68,93 @@ async function runDigest(digest, ai) {
     }, () => stopCall(call));
     if (!next) return;
     digest = next; digests.set(digest.id, digest);
-    if (panel.name === 'digest') panel.digest = digest;
+    if (panel.name === 'digest') Object.assign(panel, { digest, chosen: new Set() });
   }
   renderSheet(); say('정리했습니다. 원문과 맞는지 확인해 주세요');
+}
+
+/* ---------- 보드에 추가 ---------- */
+const whoOf = (d, f) => { const all = f.basis.map(n => d.sent[n - 1].who); return all.includes('ai') ? 'ai' : all.every(who => who === 'me') ? 'me' : 'unknown'; };
+const lineOf = (d, text, who, places) => ({ text: text.replace(/\s+/g, ' ').trim(), imported: { who, chat: d.id, name: d.sent[0].name, places } });
+const foundLine = (d, f) => lineOf(d, f.text, whoOf(d, f), placesOf(d, f));
+const isOnBoard = line => [...allItems(), ...state.pending].some(i => keyOf(i) === keyOf(line));
+// 단추 옆에 받을 회사를 보이므로 지금 AI로 보내는 것까지 확인한 것으로 본다.
+function addLines(lines) {
+  const fresh = lines.filter(line => !isOnBoard(line)), first = !isSplit();
+  if (!fresh.length) return say('이미 보드에 있는 글입니다');
+  save();
+  putInGroup(IMPORTED_GROUP, fresh.map(({ text, imported }) => ({ ...newItem(text), imported: { ...imported, allowed: [conf.ai] } })));
+  if (panel.chosen) panel.chosen.clear();
+  render(); if (first) fit(); else fitIfHidden();
+  renderSheet(); say(`고른 글 ${fresh.length}개를 보드의 「${IMPORTED_GROUP}」에 넣었습니다`);
+}
+function putInGroup(name, items) {
+  let g = state.groups.find(o => o.name === name);
+  if (!g) state.groups.push(g = newGroup(name));
+  g.items.push(...items);
+}
+// 보드의 표시를 누르면 원문의 발화를 연다.
+function showOrigin({ who, chat, name, places }) {
+  const source = sources.find(s => s.id === chat), about = `가져온 대화 「${name}」의 ${places.join(', ')}, ${SPOKEN[who]}`;
+  if (!source) return say(`${about}. 이 대화의 사본은 지웠습니다`, 6000);
+  if (holdSheet() || working) return;
+  go(detailOf(structuredClone(source), { find: places[0] })); openSheet(true); say(about, 6000);
+}
+// 다른 AI로 바꾸면 보드에 넣은 가져온 글도 다시 확인받는다. 그 전까지는 보내지 않는다.
+const unsureItems = () => [...allItems(), ...state.pending].filter(i => !mayGo(i));
+const toBoardCheck = back => go({ name: 'board', back });
+function boardPanel() {
+  const ai = conf.ai, items = unsureItems(), list = make('div', 'pieces'), foot = make('footer', 'sheet-f'), row = make('div', 'row');
+  const leave = () => panel.back === 'make' ? toMaking() : toList();
+  list.append(...items.map(i => { const el = make('article', 'piece'); el.append(make('b', '', originOf(i)), make('p', 'body', i.text)); return el; }));
+  const use = button('btn main', '보내도 된다고 확인', () => { for (const i of items) i.imported.allowed.push(ai); render(); leave(); say(`이제 이 글도 ${ai}로 보낼 수 있습니다`); }); use.disabled = !items.length;
+  row.append(use, button('btn', '확인하지 않고 돌아가기', leave)); foot.append(row);
+  return [make('p', '', items.length ? `보드에 넣은 가져온 대화의 글 가운데 ${ai}로 보내도 되는지 확인하지 않은 것입니다. 확인하면 대화하기, 글 묶기, 만들기에서 ${ai}를 거쳐 ${SENT[ai]} 전송될 수 있습니다. 확인하지 않으면 보드에만 남습니다.` : '확인할 글이 없습니다.'), list, foot];
+}
+
+/* ---------- 남은 질문에서 이어 가기 ---------- */
+const follows = new Map();  // 대화의 번호 -> 고른 질문과 적던 답, 받은 아이디어. 앱을 끌 때까지만 둔다
+const finalOf = d => d.steps[d.steps.length - 1].found;
+async function makeIdeas(d, form) {
+  const topic = cur, ai = conf.ai, call = nextCall(), here = form.to === 'here';
+  const ideas = await work(`${ai}가 아이디어를 내는 중입니다`, false, () => {
+    calls++; renderTalk();
+    return invoke('imagine', { ai, call, topic, id: d.id, question: form.question, answer: form.answer.trim(), title: here ? talk.topic || state.title : null, board: here ? boardRequest().board : [] })
+      .catch(e => { throw `${asFailure(e).text} 적은 답과 보드는 그대로입니다.`; });
+  }, () => stopCall(call));
+  if (ideas) { form.ideas = ideas; renderSheet(); }
+}
+// 사람이 적은 답만 보드에 넣는다. AI의 아이디어는 넣지 않는다.
+async function addAnswer(d, form) {
+  const lines = form.answer.split(/\r?\n/).map(s => s.trim()).filter(Boolean), { text } = finalOf(d)[form.question], before = cur;
+  if (form.to === 'new') {
+    await newTopic(); if (cur === before) return;
+    openSheet(false); state.title = text.length > 40 ? text.slice(0, 40) + '…' : text;
+  } else save();
+  putInGroup(LOOSE_GROUP, lines.map(newItem)); form.answer = '';
+  render(); renderTalk(true); fit(); renderSheet();
+  say(form.to === 'new' ? '남은 질문으로 새 주제를 만들고 답을 보드에 넣었습니다' : `답을 보드의 「${LOOSE_GROUP}」에 넣었습니다`, 6000);
+}
+function followEls(d) {
+  const asks = finalOf(d).map((f, n) => [f, n]).filter(([f]) => f.sort === 'question' && !f.outdated), title = make('h3', 'part', '남은 질문에서 이어 가기');
+  if (!asks.length) return [title, make('p', '', '남은 질문이 없습니다.')];
+  if (!isSure(d)) { const row = make('div', 'row'); row.append(make('p', '', `이 대화를 ${conf.ai}로 보내도 되는지 확인하지 않았습니다.`), button('btn', '보낼 내용 확인', () => go({ name: 'plan', plan: d }))); return [title, row]; }
+  if (!follows.has(d.id)) follows.set(d.id, { to: 'new', question: asks[0][1], answer: '', ideas: [] });
+  const form = follows.get(d.id), ai = conf.ai, tos = make('div', 'picks'), questions = make('div', 'picks'), text = make('textarea', 'find answer'), row = make('div', 'row');
+  const radio = (group, key, value, label) => { const el = make('label', 'pick'), box = make('input'); Object.assign(box, { type: 'radio', name: group, checked: form[key] === value }); box.onchange = () => { form[key] = value; }; el.append(box, make('span', '', label)); return el; };
+  questions.append(...asks.map(([f, n]) => radio('followAsk', 'question', n, f.text)));
+  tos.append(radio('followTo', 'to', 'new', '새 주제에서'), radio('followTo', 'to', 'here', `지금 주제 「${state.title}」에서. 주제의 이름과 보드의 글도 함께 보냅니다`));
+  Object.assign(text, { value: form.answer, placeholder: '고른 질문에 떠오르는 대로 답해 보세요', maxLength: 2000 }); text.setAttribute('aria-label', '고른 질문의 답');
+  const run = button('btn main', '아이디어 내기', () => makeIdeas(d, form)), put = button('btn', '내 답을 보드에 추가', () => addAnswer(d, form));
+  const fill = () => { form.answer = text.value; run.disabled = put.disabled = !text.value.trim(); };
+  text.oninput = fill; fill(); row.append(run, put);
+  const ideas = make('div', 'pieces');
+  ideas.append(...form.ideas.map(idea => { const el = make('article', 'piece'), acts = make('div', 'acts'); acts.append(button('text', '내 답으로 가져오기', () => { text.value = [text.value.trim(), idea].filter(Boolean).join('\n'); fill(); text.focus(); })); el.append(make('p', 'body', idea), acts); return el; }));
+  return [
+    title, questions, tos, text,
+    make('p', '', `「아이디어 내기」를 누르면 고른 질문과 원문, 위의 정리, 적은 답이 ${ai}를 거쳐 ${SENT[ai]} 전송되고 AI를 1번 부릅니다. 보드에는 직접 적은 답만, 단추를 누를 때만 넣습니다.`), row,
+    ...(form.ideas.length ? [make('h3', 'part', `${ai}의 아이디어 후보`), ideas] : []),
+  ];
 }
 
 /* ---------- 그리기 ---------- */
@@ -75,10 +163,10 @@ function planPanel() {
   const parts = left.filter(isPart).length, merges = left.length - parts, split = plan.steps.length > 1, old = !again && digests.has(plan.id);
   const list = make('div', 'pieces'), foot = make('footer', 'sheet-f'), row = make('div', 'row'), seen = seenOf(source);
   list.append(...pickedOf(source).map(sentEl));
-  const run = button('btn main', again ? '확인하고 이어서 정리하기' : split ? '확인하고 나누어 정리하기' : '확인하고 정리하기', () => startDigest(plan, ai, seen));
+  const run = button('btn main', !left.length ? '확인하고 정리로 돌아가기' : again ? '확인하고 이어서 정리하기' : split ? '확인하고 나누어 정리하기' : '확인하고 정리하기', () => startDigest(plan, ai, seen));
   row.append(run, button('btn', split && !again ? '직접 범위 줄이기' : '고르거나 고치기', () => openDetail(source)), button('btn', '목록으로', toChats));
   const calling = `${again ? '남은 호출은 ' : ''}${[parts && `조각 정리 ${parts}번`, merges && `통합 ${merges}번`].filter(Boolean).join(' + ')}, 모두 ${left.length}번입니다.`;
-  foot.append(make('p', '', `발화 ${seen.length}개, ${seen.reduce((sum, p) => sum + p.text.length, 0).toLocaleString()}자. ` + (split ? `한 번에 보낼 수 있는 양(${CHAT_LIMIT})을 넘습니다. 범위를 줄이거나, ${plan.steps.filter(isPart).length}조각으로 나누어 정리할 수 있습니다. 나누면 ${calling}` : 'AI를 1번 부릅니다.')), row);
+  foot.append(make('p', '', `발화 ${seen.length}개, ${seen.reduce((sum, p) => sum + p.text.length, 0).toLocaleString()}자. ` + (!left.length ? '정리는 이미 끝나 다시 부르지 않습니다.' : again ? calling : split ? `한 번에 보낼 수 있는 양(${CHAT_LIMIT})을 넘습니다. 범위를 줄이거나, ${plan.steps.filter(isPart).length}조각으로 나누어 정리할 수 있습니다. 나누면 ${calling}` : 'AI를 1번 부릅니다.')), row);
   return [
     make('p', '', `아래의 제목, 위치, 발화자, 글이 ${ai}를 거쳐 ${SENT[ai]} 전송됩니다. 단추를 누르기 전에는 보내지 않습니다.`),
     make('p', '', '정리한 뒤 남은 질문으로 아이디어를 내면 누를 때마다 1번 더 부릅니다. 실패해도 저절로 다시 부르지 않습니다.'),
@@ -110,7 +198,15 @@ function digestPanel() {
   return [
     make('p', '', `「${source.alias}」, ${chatInfo(source.chat)}. ${[...new Set(d.steps.map(s => s.ai).filter(Boolean))].join('와 ') || conf.ai}가 가려낸 것이라 틀릴 수 있습니다. 항목마다 원문을 펴서 확인해 주세요.`),
     ...state, row, ...results, ...(below.length ? [make('h3', 'part', '통합하기 전의 조각별 정리'), ...below] : []),
+    ...(isWhole(d) && current ? followEls(d) : []), addFoot(d),
   ];
+}
+function addFoot(d) {
+  const foot = make('footer', 'sheet-f'), row = make('div', 'row'), { chosen } = panel;
+  const add = button('btn main', chosen.size ? `고른 ${chosen.size}개를 보드에 추가` : '보드에 추가', () => addLines([...chosen].map(f => foundLine(d, f)))); add.disabled = !chosen.size;
+  row.append(add);
+  foot.append(make('p', '', `고른 것만 발화자, 원문 위치와 함께 넣습니다. 넣은 글은 그 뒤로 대화하기, 글 묶기, 만들기에서 ${conf.ai}를 거쳐 ${SENT[conf.ai]} 전송될 수 있습니다.`), row);
+  return foot;
 }
 function foundEls(d, step) {
   const els = Object.entries(SORTS).flatMap(([sort, name]) => {
@@ -124,9 +220,15 @@ function foundEls(d, step) {
 }
 const placesOf = (d, f) => f.basis.map(n => d.sent[n - 1].place);
 function foundEl(d, f) {
-  const el = make('article', 'piece'), head = make('header'), body = make('div');
-  head.append(make('b', '', f.text)); if (f.outdated) head.append(make('i', '', '뒤의 말에서 바뀌었거나 답이 나옴'));
-  body.append(...f.basis.map(n => { const p = d.sent[n - 1]; return make('p', '', `[${p.place}, ${WHO[p.who]}] ${p.text}`); }));
+  const el = make('article', 'piece'), head = make('label', 'found'), body = make('div'), box = make('input'), { chosen } = panel;
+  Object.assign(box, { type: 'checkbox', checked: chosen.has(f), disabled: isOnBoard(foundLine(d, f)) });
+  box.onchange = () => { if (box.checked) chosen.add(f); else chosen.delete(f); sheet.querySelector('.sheet-f').replaceWith(addFoot(d)); };
+  head.append(box, make('b', '', f.text), make('i', '', SPOKEN[whoOf(d, f)])); if (box.disabled) head.append(make('i', 'edited', '보드에 있음'));
+  if (f.outdated) head.append(make('i', '', '뒤의 말에서 바뀌었거나 답이 나옴'));
+  body.append(...f.basis.flatMap(n => {
+    const p = d.sent[n - 1], raw = make('p', '', `[${p.place}, ${WHO[p.who]}] ${p.text}`);
+    return p.text.length > RAW_MAX ? [raw] : [raw, button('text', '이 발화를 그대로 보드에 추가', () => addLines([lineOf(d, p.text, p.who, [p.place])]))];
+  }));
   el.append(head, fold('basis', f, `원문: ${placesOf(d, f).join(' / ')}`, body));
   return el;
 }
@@ -171,4 +273,4 @@ function speakerSelect(piece) {
   el.onchange = () => { piece.who = el.value; touch(); };
   return el;
 }
-Object.assign(PANELS, { chats: ['AI 대화 가져오기', chatsPanel], bundle: ['대화 고르기', bundlePanel], plan: ['정리로 보낼 내용', planPanel], digest: ['대화 정리', digestPanel] });
+Object.assign(PANELS, { chats: ['AI 대화 가져오기', chatsPanel], bundle: ['대화 고르기', bundlePanel], plan: ['정리로 보낼 내용', planPanel], digest: ['대화 정리', digestPanel], board: ['가져온 글 확인', boardPanel] });

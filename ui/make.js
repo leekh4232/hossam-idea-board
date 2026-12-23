@@ -24,8 +24,9 @@ const questionOf = t => basisOf(t.ask).every(isSentNow) ? t.ask.question : UNSEN
 // 화면에 보이는 것과 보내는 것이 이 목록 하나다. 근거의 번호는 이 차례를 따른다.
 function candidates() {
   const own = (key, name, place, text) => ({ key, source: '', name, place, text });
+  const onBoard = (g, i) => i.imported ? { ...own(`i:${i.id}`, '보드', `「${g.name}」, ${originOf(i)}`, i.text), who: i.imported.who } : own(`i:${i.id}`, '보드', `「${g.name}」`, i.text);
   return [
-    ...chosenParts().flatMap(g => g.items.map(i => own(`i:${i.id}`, '보드', `「${g.name}」`, i.text))),
+    ...chosenParts().flatMap(g => g.items.filter(mayGo).map(i => onBoard(g, i))),
     ...sendable().filter(s => isChosen(`s:${s.id}`, true)).flatMap(s => pickedOf(s).filter(isAllowed).map(p => ({ key: `p:${s.id}:${p.id}`, source: s.id, name: s.alias, ...placeAndText(p) }))),
     ...doneTurns().filter(t => isChosen(`t:${t.id}`, false)).map(t => own(`t:${t.id}`, '대화의 답', questionOf(t), t.answer)),
     ...talk.past.filter(w => isChosen(`w:${w.id}`, false)).map(w => own(`w:${w.id}`, '지난 작업', `${w.title}, ${w.from}`, w.lines.join('\n'))),
@@ -40,7 +41,7 @@ const isStale = d => boardOf(d.groups) !== d.board || d.sent.some(p => p.source 
 // 넷 모두 보낼 내용을 그릴 때의 값이다. 그 뒤에 보드가 바뀌어도 화면에 보인 것만 보낸다.
 async function makeDraft({ passages, undecided, groups, board }) {
   const topic = cur, ai = conf.ai, { kind } = form, title = talk.topic || state.title, call = nextCall();
-  const sent = passages.map(({ source, name, place, text }) => ({ source, name, place, text }));
+  const sent = passages.map(({ source, name, place, text, who }) => ({ source, name, place, text, who }));
   const made = await work(`${ai}가 초안을 만드는 중입니다. 오래 걸리면 스스로 멈춥니다.`, false, async () => {
     if (!await topicKept()) throw '주제를 저장하지 못해 초안을 만들지 않았습니다.';
     calls++; renderTalk();
@@ -184,13 +185,15 @@ function makePanel() {
   });
   const wait = make('div', 'row');
   if (unready) wait.append(make('p', '', `${ai}로 보내도 되는지 확인하지 않은 발췌 ${unready}개는 넣지 않았습니다.`), button('btn', '보낼 내용 확인', () => toSend('make')));
+  const unsure = unsureItems().length, waitBoard = make('div', 'row');
+  if (unsure) waitBoard.append(make('p', '', `${ai}로 보내도 되는지 확인하지 않은 가져온 글 ${unsure}개는 넣지 않았습니다.`), button('btn', '가져온 글 확인', () => toBoardCheck('make')));
   fill();
   const kept = make('div', 'sources'); kept.append(...[...drafts].sort((a, b) => b.made_at - a.made_at).map(draftRow));
   return [
     make('p', '', '고른 글로 고쳐 쓸 초안을 만듭니다. 만든 뒤에도 보드와 자료는 바뀌지 않고, 앱이 결과를 실행하거나 보내지 않습니다.'),
     ...(drafts.length ? [make('h3', 'part', '보관한 편집본'), kept] : []),
     make('h3', 'part', '만들 것'), kinds,
-    make('h3', 'part', '보드'), groups.children.length ? groups : make('p', '', '보드에 글이 없습니다.'),
+    make('h3', 'part', '보드'), groups.children.length ? groups : make('p', '', '보드에 글이 없습니다.'), waitBoard,
     make('h3', 'part', '자료'), used.length ? materials : make('p', '', '보내도 된다고 확인한 자료가 없습니다.'), wait,
     make('h3', 'part', '대화와 지난 작업'), make('p', '', more.children.length ? '고른 것만 넣습니다.' : '넣을 수 있는 답이나 지난 작업이 없습니다.'), more,
     make('h3', 'part', '빠진 정보'), ...asks,

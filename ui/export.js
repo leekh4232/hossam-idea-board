@@ -14,9 +14,11 @@ function mdText(s) {
     .replace(/_/g, (c, at, text) => inWord(text, at) ? c : '\\_')
     .replace(/^[#+\-=>]|#+$/g, '\\$&').replace(/^(\d+)([.)])/, '$1\\$2');
 }
+// 가져온 대화의 글은 누가 한 말인지와 원문의 위치를 함께 적는다.
+const originOf = ({ imported }) => imported ? `가져온 대화의 ${SPOKEN[imported.who]}, ${imported.name}, ${imported.places.join(', ')}` : '';
 function toMd() {
   const blocks = [`# ${mdText(state.title)}`];
-  for (const { name, items } of sections()) blocks.push(`## ${mdText(name)}`, items.map(i => `- ${mdText(i.text)}`).join('\n'));
+  for (const { name, items } of sections()) blocks.push(`## ${mdText(name)}`, items.map(i => `- ${mdText(i.text)}${i.imported ? ` (${mdText(originOf(i))})` : ''}`).join('\n'));
   if (told().length) blocks.push('## 대화');
   for (const t of told()) blocks.push(`### ${mdText(t.ask.question)}`, t.answer.split(/\r?\n/).map(mdText).join('  \n'));
   return blocks.join('\n\n') + '\n';
@@ -25,7 +27,7 @@ function toMd() {
 const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const HTML_STYLE = 'body{max-width:960px;margin:48px auto;padding:0 24px;font:16px/1.6 "Apple SD Gothic Neo","Malgun Gothic",sans-serif;color:#1e272b;word-break:keep-all;overflow-wrap:anywhere}main{columns:260px;column-gap:24px;margin-bottom:40px}section{break-inside:avoid;margin:0 0 24px;padding:16px 18px;background:#f3f1ea}h2{margin:0 0 8px;font-size:18px}ul{margin:0;padding-left:20px}h3{margin:24px 0 4px;font-size:16px}p{margin:0;white-space:pre-wrap}';
 function toHtml() {
-  const board = sections().map(({ name, items }) => `<section><h2>${esc(name)}</h2><ul>${items.map(i => `<li>${esc(i.text)}</li>`).join('')}</ul></section>`).join('\n');
+  const board = sections().map(({ name, items }) => `<section><h2>${esc(name)}</h2><ul>${items.map(i => `<li>${esc(i.text)}${i.imported ? ` <small>(${esc(originOf(i))})</small>` : ''}</li>`).join('')}</ul></section>`).join('\n');
   const turns = told().map(t => `<h3>${esc(t.ask.question)}</h3>\n<p>${esc(t.answer)}</p>`).join('\n');
   return `<!doctype html>
 <html lang="ko">

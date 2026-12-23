@@ -38,8 +38,9 @@ const PastWork = struct({ id: text, title: text, from: text, lines: list(text), 
 const TurnNote = struct({ id: text, text, group: text });
 const Turn = struct({ id: text, ask: Ask, answer: text, done: yes, notes: list(TurnNote) });
 const Talk = struct({ topic: text, skipped: list(text), skipped_sourced: or(list(Choice), []), turns: list(Turn), now: option(Ask), past: or(list(PastWork), []), queue: or(list(Ask), []) });
-const Item = struct({ id: text, text, pinned: yes, ai: or(yes, false) });
-const PendingItem = struct({ id: text, text, ai: or(yes, false) });
+const Imported = struct({ who: one('me', 'ai', 'unknown'), chat: text, name: text, places: list(text), allowed: list(AI) });
+const Item = struct({ id: text, text, pinned: yes, ai: or(yes, false), imported: omitted(Imported) });
+const PendingItem = struct({ id: text, text, ai: or(yes, false), imported: omitted(Imported) });
 const Group = struct({ id: text, name: text, named_by: one('ai', 'human'), color: int(0, 255), note: struct({ x: real, y: real }), map: struct({ side: int(-128, 127) }), items: list(Item) });
 const Topic = struct({ title: text, skin: text, groups: list(Group), pending: list(PendingItem), calls: or(int(0, 2 ** 32 - 1), 0), draft: or(text, ''), talk: option(Talk) });
 const Settings = struct({ when: one('auto', 'button', 'each'), ai: AI, skin: or(text, ''), view: or(one('note', 'map'), 'note') });
@@ -56,7 +57,7 @@ const Draft = struct({ id: text, kind: KIND, title: text, made_at: u64, ai: AI, 
 const any = v => v;
 // 견줄 Rust 구조체. --check에서 칸 이름이 같은지 본다.
 const SHAPES = {
-  'store.rs': { SentPiece, Material, Choice, Ask, PastWork, TurnNote, Turn, Talk, Item, PendingItem, Group, Topic, Settings },
+  'store.rs': { SentPiece, Material, Choice, Ask, PastWork, TurnNote, Turn, Talk, Imported, Item, PendingItem, Group, Topic, Settings },
   'source.rs': { Edit, Excerpt, Chat, Origin, Source, Seen }, 'evidence.rs': { Passage }, 'make.rs': { Draft },
 };
 
@@ -210,5 +211,5 @@ const COMMANDS = {
   },
 };
 // 이 흐름에서 쓰지 않아 대역에 없는 명령
-const LEFT_OUT = ['ask_ai', 'fetch_source', 'reread_source', 'delete_source', 'pick_chat', 'read_chat', 'paste_chat', 'plan_digest', 'run_digest'];
+const LEFT_OUT = ['ask_ai', 'fetch_source', 'reread_source', 'delete_source', 'pick_chat', 'read_chat', 'paste_chat', 'plan_digest', 'run_digest', 'imagine'];
 module.exports = { Standin, SHAPES, COMMANDS, LEFT_OUT, WITHHELD, ROOT, read };

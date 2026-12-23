@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use std::cmp::Reverse;
 
 /// 보낼 글 하나. 이름과 위치와 글이 사람이 확인한 그대로다.
-#[derive(PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Passage {
     /// 자료의 번호. 만들기에서 보내는 보드의 글처럼 자료가 아니면 비어 있다.
     pub source: String,

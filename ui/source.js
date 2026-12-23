@@ -8,7 +8,7 @@ const EDIT_MAX = 4000;  // 발췌 하나가 한 번에 보낼 양(ai.rs의 TALK_
 const PIECE_KIND = { text: '', note: '설명', code: '코드', output: '출력' };
 const FORMATS = 'MD, TXT, ipynb, PDF, docx';
 let sources = [];
-// 지금 보는 면. name: list, paste, detail(발췌 고르기), diff(갱신한 것과 견주기), send(보낼 내용 확인). make.js의 make(만들기), draft(편집본). chat.js의 chats(가져온 대화), bundle(묶음의 목록), plan(정리로 보낼 내용), digest(정리)
+// 지금 보는 면. name: list, paste, detail(발췌 고르기), diff(갱신한 것과 견주기), send(보낼 내용 확인). make.js의 make(만들기), draft(편집본). chat.js의 chats(가져온 대화), bundle(묶음의 목록), plan(정리로 보낼 내용), digest(정리), board(보드에 넣은 가져온 글의 확인)
 let panel = { name: 'list' };
 // 자료를 읽거나 저장하는 동안의 안내. 그만두면 번호가 바뀌어 늦게 온 결과를 버린다.
 let working = '', workRun = 0, workStop = null;
@@ -230,11 +230,12 @@ function renderSheet() {
 }
 // 답 칸 위에 지금 AI로 보내는 자료를 보인다. 확인이 남은 발췌는 보내지 않으므로 따로 알린다.
 function renderUsingSources() {
-  const el = $('usingSrc'), left = unconfirmed(), used = sendable();
+  const el = $('usingSrc'), left = unconfirmed(), used = sendable(), unsure = unsureItems().length;
   const open = (text, next) => button('', text, () => { openSheet(true); if (!isDirty()) next(); });
-  el.hidden = !left && !used.length;
+  el.hidden = !left && !used.length && !unsure;
   if (used.length) el.replaceChildren('활용하는 자료', ...used.map(s => open(s.alias, toList))); else el.replaceChildren('자료');
   if (left) el.append(open(`${conf.ai}로 보내기 전에 확인할 발췌 ${left}개`, () => toSend()));
+  if (unsure) el.append(open(`${conf.ai}로 보내기 전에 확인할 가져온 글 ${unsure}개`, () => toBoardCheck()));
 }
 // 받을 회사가 바뀌면 확인도 다시 받아야 한다. 고치던 발췌는 다시 그리지 않는다.
 function renderAiInSources() {
@@ -270,13 +271,15 @@ function listPanel() {
   address.setAttribute('aria-label', '웹페이지 주소'); address.oninput = () => { panel.address = address.value; };
   form.append(address, make('button', 'btn', '가져오기'));
   form.onsubmit = e => { e.preventDefault(); if (address.value.trim()) addSource('페이지를 가져와 읽는 중', 'fetch_source', { address: address.value }); };
+  const unsure = unsureItems().length, board = make('div', 'row');
+  if (unsure) board.append(button('btn', '가져온 글 확인', () => toBoardCheck()), make('p', '', `보드에 넣은 가져온 글 가운데 ${conf.ai}로 보내도 되는지 확인하지 않은 것이 ${unsure}개 있습니다.`));
   const list = make('div', 'sources'), papers = sources.filter(s => !s.chat); list.append(...papers.map(sourceEl));
   const left = unconfirmed(), send = make('div', 'row'), chats = make('div', 'row'), count = chatsKept().length;
   chats.append(button('btn', 'AI 대화 가져오기', toChats), make('p', '', count ? `가져온 대화 ${count}개` : 'ChatGPT나 Claude에서 내려받은 대화를 정리합니다.'));
   if (inUse().length) send.append(button('btn' + (left ? ' main' : ''), '보낼 내용 확인', () => toSend()), make('p', '', left ? `${conf.ai}로 보내도 되는지 확인하지 않은 발췌가 ${left}개 있습니다.` : `고른 발췌를 모두 확인해 ${conf.ai}의 질문에 활용하고 있습니다.`));
   return [
     make('p', '', `이 주제에서 참고할 ${FORMATS} 파일이나 로그인 없이 볼 수 있는 웹페이지를 넣습니다. 앱이 이 컴퓨터에서 글만 뽑아 사본으로 보관하고, 원본은 읽기만 합니다. 보관만 해서는 AI로 보내지 않고, 「보낼 내용 확인」에서 「질문에 활용하기」를 누른 발췌만 보냅니다.`),
-    row, form, chats, send, papers.length ? list : make('p', '', '아직 넣은 자료가 없습니다.'),
+    row, form, chats, board, send, papers.length ? list : make('p', '', '아직 넣은 자료가 없습니다.'),
   ];
 }
 function sourceEl(source) {

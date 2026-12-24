@@ -4,7 +4,7 @@
 //! 멈추거나 실패해도 남은 것부터 이어 갈 수 있다. 저절로 다시 부르지 않는다.
 //! 정리 하나가 작업 폴더의 `idea-board/digests/<대화의 번호>.json` 하나다.
 
-use crate::ai::{self, tidy, Ai, Failure, Job, IMPORTED_PROMPT, TALK_MATERIAL};
+use crate::ai::{self, tidy, Ai, Failure, Job, TALK_MATERIAL};
 use crate::evidence::{self, Passage};
 use crate::read::Who;
 use crate::source;
@@ -295,11 +295,11 @@ pub async fn imagine(
     check_allowed(&app, &topic, &id, ai, &digest.sent)?;
     let lines: Vec<Passage> = asked.basis.iter().filter_map(|&n| digest.sent.get(n as usize - 1).cloned()).collect();
     let context: Vec<Value> = found.iter().map(|item| json!({ "sort": item.sort, "text": item.text })).collect();
-    let more = if ai::has_imported(&board) { IMPORTED_PROMPT } else { "" };
+    let more = ai::about_notes(ai::has_imported(&board), ai::has_nested(&board));
     let request = json!({
         "question": asked.text, "answer": answer, "lines": evidence::numbered(&lines), "context": context, "topic": title, "board": board,
     });
-    let raw: RawIdeas = ai::ask(app, &IMAGINING, more.into(), ai, call, request).await?;
+    let raw: RawIdeas = ai::ask(app, &IMAGINING, more, ai, call, request).await?;
     let ideas: Vec<String> = raw.ideas.iter().map(|idea| tidy(idea, 200)).filter(|idea| !idea.is_empty()).take(5).collect();
     if ideas.is_empty() {
         return Err(format!("{}가 아이디어를 주지 않았습니다.", ai.label()).into());

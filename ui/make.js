@@ -26,7 +26,11 @@ const questionOf = t => basisOf(t.ask).every(isSentNow) ? t.ask.question : UNSEN
 // 화면에 보이는 것과 보내는 것이 이 목록 하나다. 근거의 번호는 이 차례를 따른다.
 function candidates() {
   const own = (key, name, place, text) => ({ key, source: '', name, place, text });
-  const onBoard = (g, i) => i.imported ? { ...own(`i:${i.id}`, '보드', `「${g.name}」, ${originOf(i)}`, i.text), who: i.imported.who } : own(`i:${i.id}`, '보드', `「${g.name}」`, i.text);
+  // 위치의 「 」 아래는 src-tauri/src/make.rs의 is_nested가 찾는 모양이다.
+  const onBoard = (g, i) => {
+    const above = aboveOf(i.id), place = [`「${g.name}」`, above && `「${above}」 아래`, originOf(i)].filter(Boolean).join(', ');
+    return { ...own(`i:${i.id}`, '보드', place, i.text), ...(i.imported ? { who: i.imported.who } : {}) };
+  };
   return [
     ...(form.kind === 'deck' && form.deck && form.deck.plan ? form.deck.plan.passages : []).map((p, n) => ({ key: `d:${n}`, ...p })),
     ...chosenParts().flatMap(g => g.items.filter(mayGo).map(i => onBoard(g, i))),
@@ -36,8 +40,8 @@ function candidates() {
     ...MAKES[form.kind].asks.filter(([ask]) => form.answers[ask]).map(([ask]) => own(`a:${ask}`, '만들기에서 적은 답', ask, form.answers[ask])),
   ];
 }
-// 만든 뒤에 고른 그룹의 이름이나 글이 바뀌었는지 견주는 값.
-const boardOf = ids => JSON.stringify(ids.map(id => { const g = boardParts().find(o => o.id === id); return g ? [g.name, g.items.map(i => i.text)] : null; }));
+// 만든 뒤에 고른 그룹의 이름이나 글, 단계가 바뀌었는지 견주는 값. 단계가 없는 글은 앞 버전의 편집본과 같은 모양으로 둔다.
+const boardOf = ids => JSON.stringify(ids.map(id => { const g = boardParts().find(o => o.id === id); return g ? [g.name, g.items.map(i => i.depth ? [i.depth, i.text] : i.text)] : null; }));
 const isStale = d => boardOf(d.groups) !== d.board || d.sent.some(p => p.source && p.source !== DECK && !inUse().some(s => s.id === p.source && s.alias === p.name && pickedOf(s).some(q => shownPiece(q).place === p.place && shownPiece(q).text === p.text)));
 
 /* ---------- 초안 만들기와 보관 ---------- */

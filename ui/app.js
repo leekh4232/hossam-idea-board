@@ -65,6 +65,28 @@ function shortName(item) {
   const text = item.text.replace(/[?.!]$/, '');
   return text.length > 11 ? text.split(' ').slice(0, 2).join(' ') : text;
 }
+
+/* ---------- 가지 ----------
+   하위 글은 목록에서 상위 바로 뒤에 더 큰 depth로 이어진다. 상위만 빼면 하위가 엉뚱한 글에 붙으므로 언제나 가지째 다룬다. */
+const atOf = (items, id) => items.findIndex(i => i.id === id);
+// n번째 글의 가지가 끝난 다음 자리.
+function endOf(items, n) { let end = n + 1; while (end < items.length && items[end].depth > items[n].depth) end++; return end; }
+function parentOf(items, n) { for (let p = n - 1; p >= 0; p--) if (items[p].depth < items[n].depth) return items[p]; return null; }
+function cut(items, id) { const n = atOf(items, id); return items.splice(n, endOf(items, n) - n); }
+function graft(items, at, branch, depth) {
+  const by = depth - branch[0].depth;
+  for (const i of branch) i.depth += by;
+  items.splice(at, 0, ...branch);
+}
+// 단계는 사람만 만든다. 직접 옮겼거나, 하위에 있거나, 하위가 있는 글은 AI의 답으로 옮기거나 빼지 않는다.
+const settledIds = () => new Set(state.groups.flatMap(({ items }) => items.filter((i, n) => i.pinned || i.depth || endOf(items, n) > n + 1).map(i => i.id)));
+const short = text => { const all = [...text]; return all.length > 20 ? all.slice(0, 20).join('') + '…' : text; };
+// AI에 알릴 바로 위의 글. 가져온 글은 알리지 않는다. 확인하지 않은 글이 나가거나 과거의 AI 제안이 내 말로 읽힐 수 있다.
+function aboveOf(id) {
+  const g = groupOf(id), up = g && parentOf(g.items, atOf(g.items, id));
+  return up && !up.imported ? short(up.text) : '';
+}
+
 function save() { history.push(JSON.stringify(state)); if (history.length > 60) history.shift(); }
 function undo() {
   if (!history.length) return;
@@ -433,18 +455,19 @@ async function organize() {
 async function regroup() {
   if (busy || talk.status === 'wait') return;
   clearTimeout(timer);
-  const home = new Map(), loose = [];
-  for (const g of state.groups) for (const i of g.items) if (!i.pinned && mayGo(i)) { home.set(i.id, g.id); loose.push(i); }
-  if (!loose.length) { say('모두 직접 옮겼거나 보내도 되는지 확인하지 않은 글이라 다시 묶을 글이 없습니다'); return schedule(); }
+  const home = new Map(), loose = [], settled = settledIds();
+  for (const g of state.groups) for (const i of g.items) if (!settled.has(i.id) && mayGo(i)) { home.set(i.id, g.id); loose.push(i); }
+  if (!loose.length) { say('모두 직접 옮겼거나 단계를 쌓았거나 보내도 되는지 확인하지 않은 글이라 다시 묶을 글이 없습니다'); return schedule(); }
   // 사람이 손댄 그룹만 갈 곳으로 알려 준다. 나머지는 AI가 처음부터 새로 묶는다.
-  const kept = openGroups().map(g => ({ ...g, items: g.items.filter(i => i.pinned) })).filter(g => g.human || g.items.length);
+  const kept = openGroups().map(g => ({ ...g, items: g.items.filter(i => settled.has(i.id)) })).filter(g => g.human || g.items.length);
   const targets = await askAi(kept, loose, regroup);
   if (!targets) return;
 
   // 기다리는 동안 사람이 옮기거나 지우거나 고친 글은 빼고, 보낼 때 그대로인 글만 옮긴다.
+  const now = settledIds();
   let moves = loose.map(({ id, text }) => {
     const g = groupOf(id), item = g && g.items.find(i => i.id === id), target = targets.get(id);
-    return target && g && g.id === home.get(id) && !item.pinned && item.text === text && target.gid !== g.id ? { item, g, target } : null;
+    return target && g && g.id === home.get(id) && !now.has(id) && item.text === text && target.gid !== g.id ? { item, g, target } : null;
   }).filter(Boolean);
   // 사람이 이름 지은 그룹이 비어 사라지게 되면 그 그룹의 글은 옮기지 않는다.
   // 한 그룹의 이동을 물리면 다른 그룹이 빌 수 있어, 더 없을 때까지 본다.
@@ -457,9 +480,9 @@ async function regroup() {
   }
   state.groups = state.groups.filter(g => g.items.length);
   if (!moved) history.pop();
-  const pinned = allItems().filter(i => i.pinned).length;
+  const left = settledIds().size;
   render(); fitIfHidden(); schedule();
-  say(`글 ${moved}개를 옮겼습니다` + (pinned ? `. 직접 옮긴 글 ${pinned}개는 그대로 두었습니다` : ''));
+  say(`글 ${moved}개를 옮겼습니다` + (left ? `. 직접 옮기거나 단계를 쌓은 글 ${left}개는 그대로 두었습니다` : ''));
 }
 
 /* ---------- 끌어 옮기기 ---------- */
@@ -533,13 +556,12 @@ function endDrag(e, cancel) {
   }
   const id = d.el.dataset.i, old = groupOf(id); if (!old) return render();
   save();
-  const item = old.items.find(i => i.id === id); let fixed = null;
-  old.items.splice(old.items.indexOf(item), 1);
-  if (d.back) sendBack([item]);
-  else if (d.to) { d.to.g.items.splice(d.to.n, 0, item); if (d.to.g !== old) item.pinned = true; }
+  const branch = cut(old.items, id), [item] = branch; let fixed = null;
+  if (d.back) sendBack(branch);
+  else if (d.to) { graft(d.to.g.items, d.to.n, branch, 0); if (d.to.g !== old) item.pinned = true; }
   else {
     item.pinned = true;
-    const g = newGroup(nameFor(item), { items: [item] });
+    const g = newGroup(nameFor(item)); graft(g.items, 0, branch, 0);
     if (isMap()) insertBySide(g, w);
     else { g.x = w.x - d.dx - 8; g.y = w.y - d.dy - HEAD; state.groups.push(g); fixed = g; }
   }
@@ -552,9 +574,12 @@ function insertBySide(g, p) {
   const next = state.groups.findIndex(o => o.side === g.side && pos.get(o.id).y + 19 > p.y);
   state.groups.splice(next < 0 ? state.groups.length : next, 0, g);
 }
+// 미분류에는 단계가 없다. 단계가 풀렸으면 알릴 말을 준다.
 function sendBack(items) {
-  for (const i of items) { i.pinned = false; tried.delete(i.id); }
+  const deep = items.some(i => i.depth > items[0].depth);
+  for (const i of items) { Object.assign(i, { pinned: false, depth: 0, folded: false }); delete i.named_by; tried.delete(i.id); }
   state.pending.push(...items);
+  return deep ? '. 쌓은 단계는 풀렸고, 되돌리기로 살릴 수 있습니다' : '';
 }
 board.addEventListener('pointerup', e => endDrag(e));
 board.addEventListener('pointercancel', e => endDrag(e, true));
@@ -585,9 +610,15 @@ function editTitle(el) {
 }
 function editItem(el) {
   const id = el.dataset.i, find = () => allItems().find(o => o.id === id);
-  editable(el.children[1], find().text, v => { const i = find(); if (i) { save(); i.text = v; i.ai = false; } });
+  editable(el.children[1], find().text, v => { const i = find(); if (i) { save(); i.text = v; i.ai = false; if (i.named_by) i.named_by = 'human'; } });
 }
-function removeItem(id) { const g = groupOf(id); if (!g) return; save(); g.items = g.items.filter(i => i.id !== id); state.groups = state.groups.filter(o => o.items.length); render(); say('지웠습니다. 되돌리기로 살릴 수 있습니다'); }
+function removeItem(id) {
+  const g = groupOf(id); if (!g) return;
+  save();
+  const under = cut(g.items, id).length - 1;
+  state.groups = state.groups.filter(o => o.items.length);
+  render(); say(`${under ? `하위 ${under}개와 함께 ` : ''}지웠습니다. 되돌리기로 살릴 수 있습니다`);
+}
 board.addEventListener('dblclick', e => { const it = e.target.closest('.item'); if (it && !e.target.closest('button')) editItem(it); });
 board.addEventListener('click', e => {
   const del = e.target.closest('.del'), act = e.target.closest('.g-act');
@@ -595,8 +626,8 @@ board.addEventListener('click', e => {
   if (del) removeItem(del.parentElement.dataset.i);
   if (act) {
     save(); const g = state.groups.find(o => o.id === act.parentElement.dataset.g);
-    sendBack(g.items); state.groups = state.groups.filter(o => o !== g);
-    render(); schedule(); say('그룹을 풀어 미분류로 보냈습니다');
+    const loosened = sendBack(g.items); state.groups = state.groups.filter(o => o !== g);
+    render(); schedule(); say('그룹을 풀어 미분류로 보냈습니다' + loosened);
   }
 });
 board.addEventListener('keydown', e => {
@@ -666,13 +697,13 @@ const seconds = () => Math.floor((Date.now() - talk.since) / 1000) + '초';
 // 질문이 근거로 든 발췌. 앱이 사본과 견주어, 이제 보내지 않는 것이면 질문의 문장도 보내지 않는다.
 const basisOf = ({ material }) => material ? material.sent.filter(p => p.text).map(({ source, text }) => ({ source, text })) : [];
 // 보드의 그룹에 짧은 번호를 붙여 보낸다. groups는 답을 반영할 때 번호를 되돌리는 표다.
-// 가져온 대화의 글은 말한 쪽을 붙여 따로 담는다.
+// 가져온 대화의 글은 말한 쪽을 붙여 따로 담는다. 하위 글은 바로 위의 글을 앞에 붙인다. src-tauri/src/ai.rs의 has_nested가 이 모양을 찾는다.
 function boardRequest() {
-  const groups = new Map();
+  const groups = new Map(), noteOf = i => { const above = aboveOf(i.id); return above ? `${above} > ${i.text}` : i.text; };
   const board = openGroups().map((g, n) => {
     const id = `g${n + 1}`, imported = g.items.filter(i => i.imported).map(i => ({ speaker: WHO[i.imported.who], text: i.text }));
     groups.set(id, { id: g.id, name: g.name });
-    return { id, name: g.name, notes: g.items.filter(i => !i.imported).map(i => i.text), ...(imported.length ? { imported } : {}) };
+    return { id, name: g.name, notes: g.items.filter(i => !i.imported).map(noteOf), ...(imported.length ? { imported } : {}) };
   });
   return { board, groups };
 }
@@ -805,11 +836,11 @@ function otherQuestion() {
   if (!o && !talk.queue.length) { callTalk(); return ans.focus(); }
   talk.now = o ? { ...o, reflect: '', others: talk.now.others.slice(1) } : talk.queue.shift(); talk.resumed = ''; hintsOpen = false; renderTalk(); ans.focus();
 }
-// 마지막 답을 입력 칸으로 되돌린다. 그 답에서 나온 글은 빼되, 사람이 고치거나 옮긴 글은 남긴다.
+// 마지막 답을 입력 칸으로 되돌린다. 그 답에서 나온 글은 빼되, 사람이 고치거나 옮기거나 단계를 쌓은 글은 남긴다.
 function redo(t) {
   if (t.done) {
     save();
-    const ids = new Set(t.notes.map(n => n.id)), keep = i => !ids.has(i.id) || !i.ai || i.pinned;
+    const ids = new Set(t.notes.map(n => n.id)), settled = settledIds(), keep = i => !ids.has(i.id) || !i.ai || settled.has(i.id);
     state.groups.forEach(g => { g.items = g.items.filter(keep); });
     state.groups = state.groups.filter(g => g.items.length); state.pending = state.pending.filter(keep);
   }

@@ -4,7 +4,7 @@
 //! 편집본 하나가 작업 폴더의 `idea-board/drafts/<편집본의 번호>.json`과, 글만 든 같은 이름의 `.md`다.
 //! 글은 바깥에서 고칠 수 있다. 앱이 읽은 뒤에 바뀌었으면 덮어쓰지 않고 이름을 바꿔 남긴다.
 
-use crate::ai::{self, tidy, Ai, Failure, Job, IMPORTED_PROMPT};
+use crate::ai::{self, tidy, Ai, Failure, Job};
 use crate::evidence::{self, Budget, Passage};
 use crate::read::Who;
 use crate::source;
@@ -95,6 +95,15 @@ pub struct Draft {
     board: String,
 }
 
+/// 보드의 글이고 위치에 바로 위의 글이 적혀 있으면 true다. 위치는 화면(ui/make.js의 candidates)이 짠다.
+fn is_nested(passage: &Passage) -> bool {
+    passage.source.is_empty() && passage.place.contains("」 아래")
+}
+
+pub fn about_passages(passages: &[Passage]) -> String {
+    ai::about_notes(passages.iter().any(|passage| passage.who.is_some()), passages.iter().any(is_nested))
+}
+
 /// passages는 화면에 보인 그대로다. 자료에서 온 것은 지금 이 AI로 보내도 된다고 확인된 것과 같을 때만 보낸다.
 #[tauri::command]
 pub async fn make_draft(
@@ -111,8 +120,8 @@ pub async fn make_draft(
     let request = json!({
         "kind": kind, "topic": title, "evidence": evidence::numbered(&passages), "undecided": undecided,
     });
-    let more = if passages.iter().any(|passage| passage.who.is_some()) { IMPORTED_PROMPT } else { "" };
-    let mut made: Made = ai::ask(app, &MAKING, more.into(), ai, call, request).await?;
+    let more = about_passages(&passages);
+    let mut made: Made = ai::ask(app, &MAKING, more, ai, call, request).await?;
     made.title = tidy(&made.title, 80);
     made.sections.truncate(20);
     for section in &mut made.sections {

@@ -3,7 +3,7 @@
 //! 보낼 것은 plan_deck이 정해 화면에 보이고, 화면에 보인 그대로일 때만 보낸다.
 //! 만들기(make.rs)와 달리 AI가 마크다운을 쓰므로, 원본에 없는 컴포넌트와 실행되거나 원격에서 불러오는 것은 앱이 글자로 바꾼다.
 
-use crate::ai::{self, tidy, Ai, Failure, Job, IMPORTED_PROMPT};
+use crate::ai::{self, tidy, Ai, Failure, Job};
 use crate::evidence::{self, Budget, Passage};
 use crate::folder::{self, place, Folder};
 use crate::guard;
@@ -223,8 +223,8 @@ pub async fn continue_deck(
         guard::resolve_in(Path::new(&ready.root), &place(&ready.root, file))?;
     }
     let request = json!({ "topic": title, "evidence": evidence::numbered(&passages), "undecided": undecided });
-    let more = if passages.iter().any(|passage| passage.who.is_some()) { IMPORTED_PROMPT } else { "" };
-    let RawDeck { title, mut slides } = ai::ask(app, &CONTINUING, more.into(), ai, call, request).await?;
+    let more = make::about_passages(&passages);
+    let RawDeck { title, mut slides } = ai::ask(app, &CONTINUING, more, ai, call, request).await?;
     slides.truncate(MOST);
     slides.retain(|slide| !slide.markdown.trim().is_empty());
     if slides.is_empty() {

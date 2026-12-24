@@ -64,7 +64,8 @@ const PAST_PROMPT: &str = include_str!("past-prompt.md");
 /// 자료의 발췌를 함께 보낼 때만 TALK의 지시문 뒤에 덧붙인다.
 const MATERIAL_PROMPT: &str = include_str!("material-prompt.md");
 /// 가져온 대화에서 보드에 넣은 글을 함께 보낼 때만 덧붙인다. 만들기도 함께 쓴다.
-pub const IMPORTED_PROMPT: &str = include_str!("imported-prompt.md");
+const IMPORTED_PROMPT: &str = include_str!("imported-prompt.md");
+const NESTED_PROMPT: &str = include_str!("nested-prompt.md");
 /// 보내지 않는 자료를 근거로 한 질문의 자리에 넣는 말. 하나라도 넣었으면 그 지시문을 덧붙인다.
 pub const WITHHELD: &str = "(보내지 않는 자료를 근거로 한 질문)";
 const WITHHELD_PROMPT: &str = include_str!("withheld-prompt.md");
@@ -337,9 +338,7 @@ pub async fn ask_talk(
     if evidence::trim_board(&mut request["board"], &about) {
         more.push_str(BOARD_PROMPT);
     }
-    if has_imported(&request["board"]) {
-        more.push_str(IMPORTED_PROMPT);
-    }
+    more.push_str(&about_notes(has_imported(&request["board"]), has_nested(&request["board"])));
     if let Some(past) = request.get_mut("past_work") {
         evidence::trim_past(past, &about);
     }
@@ -363,6 +362,17 @@ pub async fn ask_talk(
 /// 보드의 그룹 가운데 가져온 대화의 글이 있으면 true다.
 pub fn has_imported(board: &Value) -> bool {
     board.as_array().is_some_and(|groups| groups.iter().any(|group| !group["imported"].is_null()))
+}
+
+/// 보드에 「상위 > 글」 모양의 글이 있으면 true다. 이 모양은 화면(ui/app.js의 boardRequest)이 만든다.
+pub fn has_nested(board: &Value) -> bool {
+    let notes = |group: &Value| group["notes"].as_array().is_some_and(|notes| notes.iter().filter_map(Value::as_str).any(|note| note.contains(" > ")));
+    board.as_array().is_some_and(|groups| groups.iter().any(notes))
+}
+
+/// 섞여 있는 글의 종류마다 덧붙일 지시문.
+pub fn about_notes(imported: bool, nested: bool) -> String {
+    [(imported, IMPORTED_PROMPT), (nested, NESTED_PROMPT)].iter().filter(|(here, _)| *here).map(|(_, prompt)| *prompt).collect()
 }
 
 /// 문답과 넘긴 질문에는 근거로 든 발췌가 basis로 함께 온다. 그 가운데 지금 보내지 않는 것이 있으면

@@ -25,7 +25,7 @@ use tauri::{AppHandle, Manager, State};
 pub const CONTINUING: Job = Job {
     prompt: include_str!("deck-prompt.md"),
     schema: include_str!("deck-schema.json"),
-    schema_file: "deck-schema.json",
+    name: "deck",
     system_prompt: "너는 이미 있는 발표 자료에 이어질 슬라이드를 쓰는 편집자다.",
     claude_model: "claude-sonnet-5-6",
     codex_model: "gpt-6.2-sol",

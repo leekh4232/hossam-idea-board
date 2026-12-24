@@ -23,9 +23,10 @@ use tauri::{AppHandle, Manager};
 
 /// AI에 맡기는 일 한 가지. 모델, 제한 시간, 지시문은 여기서만 바꾼다.
 pub struct Job {
+    /// 사용량 기록과 형식 파일의 이름에 쓴다.
+    pub name: &'static str,
     pub prompt: &'static str,
     pub schema: &'static str,
-    pub schema_file: &'static str,
     /// Claude Code에만 넘긴다. Codex에는 이 자리가 없다.
     pub system_prompt: &'static str,
     pub claude_model: &'static str,
@@ -36,7 +37,7 @@ pub struct Job {
 const GROUPING: Job = Job {
     prompt: include_str!("../../tools/measure-ai/prompt.md"),
     schema: include_str!("../../tools/measure-ai/schema.json"),
-    schema_file: "grouping-schema.json",
+    name: "grouping",
     system_prompt: "너는 짧은 글을 주제별로 묶는 분류기다.",
     claude_model: "claude-haiku-5-5",
     codex_model: "gpt-6-luna",
@@ -46,7 +47,7 @@ const GROUPING: Job = Job {
 const TALK: Job = Job {
     prompt: include_str!("../../tools/measure-talk/prompt.md"),
     schema: include_str!("../../tools/measure-talk/schema.json"),
-    schema_file: "talk-schema.json",
+    name: "talk",
     system_prompt: "너는 사용자의 생각을 질문으로 끌어내는 대화 상대다.",
     claude_model: "claude-sonnet-5-6",
     codex_model: "gpt-6.2-sol",
@@ -75,7 +76,7 @@ static TALK_WITH_MATERIAL: LazyLock<Job> = LazyLock::new(|| {
     };
     add_basis("");
     add_basis("/properties/others/items");
-    Job { schema: schema.to_string().leak(), schema_file: "talk-material-schema.json", ..TALK }
+    Job { schema: schema.to_string().leak(), name: "talk-material", ..TALK }
 });
 
 /// 멈출 호출의 번호. 남겨 두므로 멈추라는 말이 호출보다 먼저 닿아도 된다. EVERY가 있으면 모두 멈춘다.
@@ -386,6 +387,13 @@ impl Ai {
         }
     }
 
+    pub fn model(self, job: &Job) -> &'static str {
+        match self {
+            Ai::Claude => job.claude_model,
+            Ai::Codex => job.codex_model,
+        }
+    }
+
     fn program(self) -> &'static str {
         match self {
             Ai::Claude => "claude",
@@ -431,7 +439,9 @@ fn ask_and_wait<T: DeserializeOwned>(
         .map_err(|e| format!("AI를 부를 준비를 하지 못했습니다. {e}"))?;
     keep_only_basic_env(&mut command, &dirs);
 
-    let output = run(command, format!("{}{more}{request}", job.prompt), job.timeout, call).map_err(|e| match e {
+    let input = format!("{}{more}{request}", job.prompt);
+    let chars = input.chars().count();
+    let output = run(command, input, job.timeout, call).map_err(|e| match e {
         RunError::Start(e) => format!("{}를 실행하지 못했습니다. {e}", ai.label()),
         RunError::Timeout => format!(
             "{}의 답이 {}초 안에 오지 않았습니다.",
@@ -440,6 +450,7 @@ fn ask_and_wait<T: DeserializeOwned>(
         ),
         RunError::Stopped => "기다리기를 멈췄습니다.".to_string(),
     })?;
+    usage::record(app, ai, job, chars, &output.stdout);
     let answer = match ai {
         Ai::Claude => {
             usage::note_claude(&output.stdout);
@@ -463,7 +474,7 @@ fn prepare(command: &mut Command, job: &Job, ai: Ai, cache: &Path) -> std::io::R
         Ai::Claude => {
             let schema: Value = serde_json::from_str(job.schema)?;
             command
-                .args(["-p", "--model", job.claude_model, "--effort", "low"])
+                .args(["-p", "--model", ai.model(job), "--effort", "low"])
                 .args(["--safe-mode", "--strict-mcp-config", "--disable-slash-commands"])
                 .args(["--tools", ""])
                 .args(["--system-prompt", job.system_prompt])
@@ -475,9 +486,9 @@ fn prepare(command: &mut Command, job: &Job, ai: Ai, cache: &Path) -> std::io::R
                 .env("MAX_STRUCTURED_OUTPUT_RETRIES", "1");
         }
         Ai::Codex => {
-            let schema_file = cache.join(job.schema_file);
+            let schema_file = cache.join(format!("{}-schema.json", job.name));
             fs::write(&schema_file, job.schema)?;
-            command.args(["exec", "--model", job.codex_model]);
+            command.args(["exec", "--model", ai.model(job)]);
             // 값에 따옴표를 쓰지 않는다. 윈도우의 codex.cmd에 넘길 때 따옴표가 깨질 수 있다.
             for setting in [
                 "model_reasoning_effort=low",

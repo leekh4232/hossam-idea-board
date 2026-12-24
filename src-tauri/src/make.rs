@@ -16,7 +16,7 @@ use tauri::AppHandle;
 pub const MAKING: Job = Job {
     prompt: include_str!("make-prompt.md"),
     schema: include_str!("make-schema.json"),
-    schema_file: "make-schema.json",
+    name: "make",
     system_prompt: "너는 고른 글을 업무 초안으로 엮는 편집자다.",
     claude_model: "claude-sonnet-5-6",
     codex_model: "gpt-6.2-sol",

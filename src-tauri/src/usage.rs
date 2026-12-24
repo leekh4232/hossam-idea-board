@@ -1,10 +1,13 @@
-//! 하단 상태표시줄에 보일 계정 사용량. 모델을 부르지 않고, 얻지 못한 값은 추정하지 않는다. 근거는 DESIGN.md의 「상태표시줄」에 있다.
+//! 하단 상태표시줄에 보일 계정 사용량과, 호출마다 쓴 토큰의 기록. 모델을 부르지 않고, 얻지 못한 값은 추정하지 않는다.
+//! 근거는 DESIGN.md의 「상태표시줄」과 「호출마다의 토큰 기록」에 있다.
 
-use crate::ai::{self, Ai};
+use crate::ai::{self, Ai, Job};
+use crate::store;
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::fs::{self, OpenOptions};
+use std::io::{self, BufRead, BufReader, Write};
+use std::path::PathBuf;
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
@@ -14,6 +17,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
+/// 한 줄에 호출 하나. 앱 데이터 폴더에 둔다.
+const RECORD: &str = "usage.jsonl";
 /// 새로 조회하면 앞의 조회를 그만두게 하는 번호.
 static LOOKUP: AtomicUsize = AtomicUsize::new(0);
 /// Claude Code의 마지막 답에 든 한도. 답마다 통째로 바꿔, 계정이 바뀌어도 앞 계정의 값과 섞이지 않는다.
@@ -50,9 +55,51 @@ pub async fn read_usage(app: AppHandle, ai: Ai) -> Result<Usage, String> {
     }
 }
 
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
+}
+
 fn received(windows: Vec<Window>) -> Usage {
-    let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
-    Usage { at, windows }
+    Usage { at: now(), windows }
+}
+
+/// 호출 하나가 쓴 토큰을 적는다. 보낸 글은 글자 수만 남긴다. 적지 못해도 AI의 답은 그대로 쓴다.
+pub fn record(app: &AppHandle, ai: Ai, job: &Job, chars: usize, stdout: &str) {
+    let Some(tokens) = tokens(ai, stdout) else { return };
+    let line = json!({ "at": now(), "ai": ai, "model": ai.model(job), "job": job.name, "chars": chars, "tokens": tokens });
+    let append = |path: PathBuf| -> io::Result<()> {
+        // 한 번에 써서 줄이 섞이지 않게 한다.
+        OpenOptions::new().create(true).append(true).open(path)?.write_all(format!("{line}\n").as_bytes())
+    };
+    let _ = store::data_file(app, RECORD).map(append);
+}
+
+/// CLI가 준 수를 그대로 옮긴다. input이 Claude Code에서는 캐시를 뺀 값이고 Codex에서는 넣은 값이다. 주지 않은 것은 null이다.
+fn tokens(ai: Ai, stdout: &str) -> Option<Value> {
+    let kind = match ai {
+        Ai::Claude => "result",
+        Ai::Codex => "turn.completed",
+    };
+    let events = stdout.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
+    let event = events.filter(|event| event["type"] == kind).last()?;
+    let usage = event.get("usage")?;
+    Some(match ai {
+        Ai::Claude => json!({
+            "input": usage["input_tokens"],
+            "cache_write_5m": usage["cache_creation"]["ephemeral_5m_input_tokens"],
+            "cache_write_1h": usage["cache_creation"]["ephemeral_1h_input_tokens"],
+            "cache_read": usage["cache_read_input_tokens"],
+            "output": usage["output_tokens"],
+            "turns": event["num_turns"],
+        }),
+        Ai::Codex => json!({
+            "input": usage["input_tokens"],
+            "cache_write": usage["cache_write_input_tokens"],
+            "cache_read": usage["cached_input_tokens"],
+            "output": usage["output_tokens"],
+            "reasoning": usage["reasoning_output_tokens"],
+        }),
+    })
 }
 
 /// 앱이 어차피 부른 Claude Code의 출력에서 한도만 읽어 둔다.
@@ -242,6 +289,18 @@ mod tests {
         ];
         assert_eq!(claude_windows(stdout), expected);
         assert!(claude_windows(r#"{"type":"result"}"#).is_empty());
+    }
+
+    #[test]
+    fn 토큰은_cli가_준_수만_옮긴다() {
+        let stdout = r#"{"type":"system"}
+{"type":"result","num_turns":2,"result":"글","usage":{"input_tokens":3,"cache_read_input_tokens":900,"output_tokens":50,"cache_creation":{"ephemeral_5m_input_tokens":70,"ephemeral_1h_input_tokens":0}}}"#;
+        let expected = json!({ "input": 3, "cache_write_5m": 70, "cache_write_1h": 0, "cache_read": 900, "output": 50, "turns": 2 });
+        assert_eq!(tokens(Ai::Claude, stdout), Some(expected));
+        let stdout = r#"{"type":"turn.completed","usage":{"input_tokens":24763,"cached_input_tokens":24448,"output_tokens":122}}"#;
+        let expected = json!({ "input": 24763, "cache_write": null, "cache_read": 24448, "output": 122, "reasoning": null });
+        assert_eq!(tokens(Ai::Codex, stdout), Some(expected));
+        assert_eq!(tokens(Ai::Codex, r#"{"type":"turn.failed"}"#), None);
     }
 
     #[test]

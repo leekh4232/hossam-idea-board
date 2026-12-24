@@ -17,7 +17,7 @@ use tauri::AppHandle;
 pub const DIGESTING: Job = Job {
     prompt: include_str!("digest-prompt.md"),
     schema: include_str!("digest-schema.json"),
-    schema_file: "digest-schema.json",
+    name: "digest",
     system_prompt: "너는 지난 대화에서 생각과 결정과 제안을 가려내는 정리자다.",
     claude_model: "claude-sonnet-5-6",
     codex_model: "gpt-6.2-sol",
@@ -26,13 +26,13 @@ pub const DIGESTING: Job = Job {
 pub const MERGING: Job = Job {
     prompt: include_str!("merge-prompt.md"),
     schema: include_str!("merge-schema.json"),
-    schema_file: "merge-schema.json",
+    name: "merge",
     ..DIGESTING
 };
 pub const IMAGINING: Job = Job {
     prompt: include_str!("idea-prompt.md"),
     schema: include_str!("idea-schema.json"),
-    schema_file: "idea-schema.json",
+    name: "idea",
     system_prompt: "너는 남은 질문에서 새 생각을 이어 가도록 돕는 사람이다.",
     timeout: Duration::from_secs(30),
     ..DIGESTING

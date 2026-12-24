@@ -23,8 +23,9 @@ use tauri::{AppHandle, Manager};
 
 /// AI에 맡기는 일 한 가지. 모델, 제한 시간, 지시문은 여기서만 바꾼다.
 pub struct Job {
-    /// 사용량 기록과 형식 파일의 이름에 쓴다.
+    /// 사용량 기록과, CLI에 넘길 파일의 이름에 쓴다.
     pub name: &'static str,
+    /// 부를 때마다 같은 지시문. CLI가 캐시에서 다시 읽도록 요청과 다른 자리로 보낸다.
     pub prompt: &'static str,
     pub schema: &'static str,
     /// Claude Code에만 넘긴다. Codex에는 이 자리가 없다.
@@ -434,13 +435,18 @@ fn ask_and_wait<T: DeserializeOwned>(
     let program = find_program(&dirs, ai.program())
         .ok_or_else(|| format!("이 컴퓨터에서 {}를 찾지 못했습니다.", ai.label()))?;
     let cache = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+    // 윈도우의 codex.cmd에는 줄바꿈이 든 값을 넘길 수 없어, 지시문을 요청 앞에 붙인다.
+    let joined = ai == Ai::Codex && program.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("cmd"));
     let mut command = Command::new(program);
-    prepare(&mut command, job, ai, &cache)
+    prepare(&mut command, job, ai, &cache, joined)
         .map_err(|e| format!("AI를 부를 준비를 하지 못했습니다. {e}"))?;
     keep_only_basic_env(&mut command, &dirs);
 
-    let input = format!("{}{more}{request}", job.prompt);
-    let chars = input.chars().count();
+    let mut input = format!("{more}{request}");
+    let chars = job.prompt.chars().count() + input.chars().count();
+    if joined {
+        input.insert_str(0, job.prompt);
+    }
     let output = run(command, input, job.timeout, call).map_err(|e| match e {
         RunError::Start(e) => format!("{}를 실행하지 못했습니다. {e}", ai.label()),
         RunError::Timeout => format!(
@@ -466,22 +472,28 @@ fn ask_and_wait<T: DeserializeOwned>(
 }
 
 /// 빈 폴더에서 부르고, 파일 읽기와 명령 실행을 주지 않으며, 전역 지침과 훅이 끼어들지 않게 한다.
-fn prepare(command: &mut Command, job: &Job, ai: Ai, cache: &Path) -> std::io::Result<()> {
+/// 고정된 지시문만 시스템 자리에 둔다. 자료처럼 남이 쓴 글은 지시와 같은 권한을 갖지 않도록 요청에만 넣는다.
+fn prepare(command: &mut Command, job: &Job, ai: Ai, cache: &Path, joined: bool) -> std::io::Result<()> {
     let empty_dir = cache.join("empty");
     fs::create_dir_all(&empty_dir)?;
     command.current_dir(empty_dir);
     match ai {
         Ai::Claude => {
             let schema: Value = serde_json::from_str(job.schema)?;
+            let system_file = cache.join(format!("{}-system.md", job.name));
+            fs::write(&system_file, format!("{}\n\n{}", job.system_prompt, job.prompt))?;
             command
                 .args(["-p", "--model", ai.model(job), "--effort", "low"])
                 .args(["--safe-mode", "--strict-mcp-config", "--disable-slash-commands"])
                 .args(["--tools", ""])
-                .args(["--system-prompt", job.system_prompt])
+                .arg("--system-prompt-file")
+                .arg(system_file)
                 // 사용량은 한 줄에 사건 하나씩 오는 출력에만 있다. 이 형식에는 --verbose가 필요하다.
                 .args(["--no-session-persistence", "--output-format", "stream-json", "--verbose"])
                 .arg("--json-schema")
                 .arg(schema.to_string())
+                // 요청은 다시 읽지 않으므로, 저장 요금이 비싼 1시간 캐시 대신 5분 캐시를 쓴다.
+                .env("FORCE_PROMPT_CACHING_5M", "1")
                 .env("CLAUDE_CODE_MAX_RETRIES", "0")
                 .env("MAX_STRUCTURED_OUTPUT_RETRIES", "1");
         }
@@ -498,6 +510,9 @@ fn prepare(command: &mut Command, job: &Job, ai: Ai, cache: &Path) -> std::io::R
                 "include_environment_context=false",
             ] {
                 command.args(["-c", setting]);
+            }
+            if !joined {
+                command.args(["-c", &format!("developer_instructions={}", job.prompt)]);
             }
             for feature in [
                 "shell_tool",

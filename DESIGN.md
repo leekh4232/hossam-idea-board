@@ -119,7 +119,13 @@ Tauri를 씀. 화면을 웹 기술로 만들어 시안을 거의 그대로 옮�
 - 바로 적기에서는 새 글과 기존 그룹 이름, 그룹별 글을 보내고, 글 번호와 그룹만 돌려받음. 원문을 돌려받지 않아 글이 바뀔 위험이 없음
 - 바로 적기의 답에 빠진 글은 미분류에 남기고, 없는 번호는 버림
 - 호출 옵션과 고른 까닭은 `tools/measure-ai/README.md`에 있음
-- 앱과 측정 도구는 같은 지시문(`prompt.md`)과 답 형식(`schema.json`)을 씀. 바로 적기는 `tools/measure-ai/`, 대화는 `tools/measure-talk/`의 파일임
+- 부를 때마다 같은 지시문은 요청과 다른 자리로 보냄. CLI가 캐시에서 다시 읽어 사용량을 아끼게 하려는 것이며, 두 회사의 캐시가 메시지의 끝에서 저장되어 한 메시지 안에서 차례만 바꿔서는 효과가 없음
+- 지시문의 자리: Claude Code는 `--system-prompt-file`, Codex는 `developer_instructions`. 자료, 지난 작업, 보드처럼 바뀌거나 남이 쓴 글과 그것을 다루는 덧붙임 지시문은 지금처럼 요청에 넣음
+- 윈도우의 `codex.cmd`: 줄바꿈이 든 값을 넘길 수 없어 지시문을 요청 앞에 붙임
+- Claude Code의 캐시: `FORCE_PROMPT_CACHING_5M=1`로 5분만 유지. 구독에서는 저장 요금이 2배인 1시간 캐시를 요청하는데([공식 문서](https://code.claude.com/docs/en/prompt-caching)), 요청에 든 글은 다시 읽지 않아 이득이 없음
+- 옵션이 생긴 버전: `--system-prompt-file`은 1.0.55, `FORCE_PROMPT_CACHING_5M`은 2.1.108로, 앱이 이미 쓰는 `--safe-mode`(2.1.169)보다 앞섬. `developer_instructions`도 이미 쓰는 `--ignore-user-config`보다 앞섬. 그래서 더 요구하는 버전이 없음
+- 캐시가 실제로 맞는지는 재지 않음. `usage.jsonl`의 `cache_read`로 확인함
+- 앱과 측정 도구는 같은 지시문(`prompt.md`)과 답 형식(`schema.json`)을 씀. 바로 적기는 `tools/measure-ai/`, 대화는 `tools/measure-talk/`의 파일임. 측정 도구는 지시문을 요청 앞에 붙이는 앞의 방식 그대로임
 
 ### 바로 적기의 정리 시점과 호출 규칙
 

@@ -59,6 +59,19 @@ pub struct Item {
     ai: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     imported: Option<Imported>,
+    /// 그룹 바로 아래가 0. 뒤에 이어지는 더 깊은 글이 이 글의 하위다.
+    /// 글 안에 글을 넣지 않는다. serde_json은 128겹까지만 읽어, 깊게 쌓은 보드를 열지 못하게 된다.
+    #[serde(default, skip_serializing_if = "is_default")]
+    depth: u32,
+    #[serde(default, skip_serializing_if = "is_default")]
+    folded: bool,
+    /// 그룹이었다가 다른 글의 하위가 된 것이면 그 이름을 지은 쪽.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    named_by: Option<NamedBy>,
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 #[derive(Serialize, Deserialize)]
@@ -79,6 +92,8 @@ pub struct Group {
     color: u8,
     note: Note,
     map: MapPlace,
+    #[serde(default, skip_serializing_if = "is_default")]
+    folded: bool,
     items: Vec<Item>,
 }
 
@@ -182,6 +197,11 @@ pub struct Topic {
 impl Topic {
     pub fn blank(title: &str) -> Self {
         Topic { title: title.into(), skin: "studio".into(), groups: Vec::new(), pending: Vec::new(), calls: 0, draft: String::new(), talk: None }
+    }
+
+    /// 앞 버전의 앱이 저장하면 잃을 것이 있으면 true다.
+    pub fn is_deep(&self) -> bool {
+        self.groups.iter().flat_map(|group| &group.items).any(|item| item.depth > 0 || item.named_by.is_some())
     }
 
     /// 목록에서 찾을 때 볼 글. 제목, 그룹 이름, 글, 대화의 질문과 답이다.

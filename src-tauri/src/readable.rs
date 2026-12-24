@@ -104,14 +104,18 @@ fn board(topic: &Value) -> String {
     let mut out = format!("# {}\n\n{NOTE}\n", line(&topic["title"]));
     let mut part = |name: String, items: &Value| {
         out.push_str(&format!("\n## {name}\n\n"));
+        // 단계가 아무리 깊어도 제목의 여섯 단계에 걸리지 않게 목록으로만 들여 쓴다. 건너뛴 단계는 화면(ui/app.js)처럼 한 단계로 본다.
+        let mut deepest = 0;
         for item in list(items) {
+            let depth = item["depth"].as_u64().unwrap_or(0).min(deepest) as usize;
+            deepest = depth as u64 + 1;
             let from = match item["imported"]["who"].as_str() {
                 Some("me") => " (가져온 대화의 내 말)",
                 Some("ai") => " (가져온 대화의 AI 제안)",
                 Some(_) => " (가져온 대화, 발화자 불명)",
                 None => "",
             };
-            out.push_str(&format!("- {}{from}\n", line(&item["text"])));
+            out.push_str(&format!("{}- {}{from}\n", "  ".repeat(depth), line(&item["text"])));
         }
     };
     for group in list(&topic["groups"]) {

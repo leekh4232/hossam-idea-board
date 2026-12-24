@@ -22,6 +22,9 @@ use tauri_plugin_dialog::DialogExt;
 /// 고른 폴더 안에서 앱이 쓰는 폴더.
 pub const INNER: &str = "idea-board";
 const FORMAT: u64 = 1;
+/// 글에 하위 단계가 있는 대화의 형식. 이 번호를 모르는 앱은 열지도 저장하지도 않아 단계를 잃지 않는다.
+/// 단계를 쓰지 않는 대화는 앞 버전에서도 열리게 FORMAT으로 둔다.
+const DEEP: u64 = 2;
 const MARK: &str = "workspace.json";
 const TOPIC: &str = "topic.json";
 const TURNS: &str = "turns";
@@ -160,7 +163,7 @@ fn look(folder: &Path) -> Result<Look, String> {
     };
     let mark: Value = serde_json::from_slice(&bytes).unwrap_or_default();
     Ok(match (mark["format"].as_u64(), mark["id"].as_str()) {
-        (Some(format), _) if format > FORMAT => Look::Newer,
+        (Some(format), _) if format > DEEP => Look::Newer,
         (Some(_), Some(id)) if store::is_id(id) => Look::Talk(id.into()),
         _ => Look::Foreign,
     })
@@ -261,7 +264,7 @@ pub fn open_here(app: AppHandle, chosen: State<'_, Chosen>) -> Result<String, St
         let same = fs::canonicalize(&old).ok() == fs::canonicalize(&path).ok();
         if !same && matches!(look(&old), Ok(Look::Talk(other)) if other == id) {
             id = new_id();
-            write_mark(&path, &id)?;
+            write_mark(&path, &id, format_of(&path.join(INNER)))?;
         }
     }
     register(&app, &id, &path, &read_head(&path.join(INNER))?.title)?;
@@ -325,14 +328,25 @@ pub fn new_id() -> String {
     format!("w{last}")
 }
 
-fn write_mark(folder: &Path, id: &str) -> Result<(), String> {
-    store::save(&folder.join(INNER).join(MARK), &json!({ "format": FORMAT, "id": id }))
+fn write_mark(folder: &Path, id: &str, format: u64) -> Result<(), String> {
+    store::save(&folder.join(INNER).join(MARK), &json!({ "format": format, "id": id }))
+}
+
+/// 폴더에 적힌 형식.
+fn format_of(inner: &Path) -> u64 {
+    let mark: Value = store::read(&inner.join(MARK), 64 * 1024).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+    mark["format"].as_u64().unwrap_or(FORMAT)
+}
+
+/// 이 주제를 담는 데 필요한 형식.
+fn format_for(topic: &Topic) -> u64 {
+    if topic.is_deep() { DEEP } else { FORMAT }
 }
 
 /// 빈 폴더에 대화를 처음 쓰고 목록에 넣는다. 표시를 마지막에 써서, 중간에 꺼지면 대화로 보이지 않게 한다.
 pub fn settle(app: &AppHandle, folder: &Path, id: &str, topic: &Topic) -> Result<(), String> {
     write_whole(&folder.join(INNER), topic)?;
-    write_mark(folder, id)?;
+    write_mark(folder, id, format_for(topic))?;
     register(app, id, folder, &topic.title)
 }
 
@@ -342,7 +356,7 @@ pub fn copy_into(app: &AppHandle, folder: &Path, id: &str, topic: &mut Topic, fi
     let filled = write_whole(&folder.join(INNER), topic).and_then(|_| fill(topic));
     *COPYING.lock().unwrap() = None;
     filled?;
-    write_mark(folder, id)?;
+    write_mark(folder, id, format_for(topic))?;
     register(app, id, folder, &topic.title)
 }
 
@@ -551,7 +565,7 @@ fn write_whole(inner: &Path, topic: &Topic) -> Result<(), String> {
     for (n, turn) in topic.talk.iter().flat_map(|talk| &talk.turns).enumerate() {
         store::save(&inner.join(TURNS).join(turn_name(n + 1, turn)?), turn)?;
     }
-    store::save(&inner.join(TOPIC), &head_of(topic)?)
+    store::save(&inner.join(TOPIC), &head_of(topic, format_for(topic))?)
 }
 
 fn turn_name(n: usize, turn: &Turn) -> Result<String, String> {
@@ -562,8 +576,12 @@ fn turn_name(n: usize, turn: &Turn) -> Result<String, String> {
 }
 
 /// 문답과 적던 답과 확인을 뺀 것. 그 셋은 따로 둔다.
-fn head_of(topic: &Topic) -> Result<Value, String> {
+/// 단계가 있는 대화에는 형식을 여기에도 적는다. 앞 버전의 앱이 저장하면 사라지므로 lost_depth가 알아낸다.
+fn head_of(topic: &Topic, format: u64) -> Result<Value, String> {
     let mut head = serde_json::to_value(topic).map_err(|e| e.to_string())?;
+    if format > FORMAT {
+        head["format"] = json!(format);
+    }
     head["draft"] = json!("");
     if let Some(turns) = head.pointer_mut("/talk/turns") {
         *turns = json!([]);
@@ -578,6 +596,11 @@ fn forget_permits(item: &mut Value) {
     if let Some(allowed) = item.pointer_mut("/imported/allowed") {
         *allowed = json!([]);
     }
+}
+
+/// 동기화하는 폴더에서 topic.json이 workspace.json보다 먼저 옮겨지면, 그 사이에 앞 버전의 앱이 저장해 단계가 풀릴 수 있다.
+fn lost_depth(inner: &Path) -> Result<bool, String> {
+    Ok(format_of(inner) > FORMAT && read_file::<Value>(&inner.join(TOPIC))?["format"].is_null())
 }
 
 #[derive(Serialize)]
@@ -643,6 +666,9 @@ fn notices(inner: &Path, names: &[String]) -> Result<Vec<String>, String> {
     let numbers: Vec<Option<u32>> = names.iter().map(|name| parts_of(name).map(|(number, _)| number)).collect();
     if numbers.windows(2).any(|pair| pair[0] == pair[1]) {
         notices.push("다른 컴퓨터에서 같은 차례에 답한 문답이 있어 둘 다 남겼습니다.".into());
+    }
+    if lost_depth(inner)? {
+        notices.push("앞 버전의 앱이 저장해 글의 단계가 풀렸을 수 있습니다. 글은 그대로 있습니다. 동기화 서비스에 남은 topic.json의 이전 버전으로 되살릴 수 있습니다.".into());
     }
     Ok(notices)
 }
@@ -735,8 +761,14 @@ fn write_topic(app: &AppHandle, id: &str, topic: &Topic, removed: &[String], for
         }
         shown.insert(&turn.id);
     }
+    // 단계가 처음 생겼으면 형식부터 올린다. 중간에 꺼져도 앞 버전의 앱이 단계를 지우지 못한다.
+    let now = format_of(&inner);
+    let format = now.max(format_for(topic));
+    if format > now {
+        store::save(&inner.join(MARK), &json!({ "format": format, "id": id }))?;
+    }
     let path = inner.join(TOPIC);
-    let bytes = serde_json::to_vec_pretty(&head_of(topic)?).map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec_pretty(&head_of(topic, format)?).map_err(|e| e.to_string())?;
     let hash = store::hash(&bytes);
     if force || known.topic.hash != hash {
         store::save_bytes(&path, &bytes)?;
@@ -824,6 +856,27 @@ mod tests {
         written.unwrap();
         assert_eq!(serde_json::to_value(back.unwrap()).unwrap(), serde_json::to_value(&topic).unwrap());
         assert_eq!(names.unwrap(), ["000001-t1.json", "000002-t2.json"]);
+    }
+
+    #[test]
+    fn a_deep_topic_keeps_its_levels_and_marks_its_format() {
+        let folder = std::env::temp_dir().join(format!("hossam-workspace-deep-{}", std::process::id()));
+        let item = |id: &str, depth: u32| json!({ "id": id, "text": "글", "pinned": true, "depth": depth });
+        let topic: Topic = serde_json::from_value(json!({
+            "title": "제목", "skin": "studio", "pending": [],
+            "groups": [{ "id": "g1", "name": "묶음", "named_by": "ai", "color": 1, "note": { "x": 0, "y": 0 }, "map": { "side": 1 }, "items": [item("i1", 0), item("i2", 1), item("i3", 2)] }],
+        })).unwrap();
+        let inner = folder.join(INNER);
+        let written = write_whole(&inner, &topic).and_then(|_| write_mark(&folder, "w1", format_for(&topic)));
+        let (back, format, lost) = (read_whole(&inner), format_of(&inner), lost_depth(&inner));
+        // 단계를 모르는 앱이 저장한 모습.
+        let flat = store::save(&inner.join(TOPIC), &head_of(&topic, FORMAT).unwrap()).and_then(|_| lost_depth(&inner));
+        let newer = write_mark(&folder, "w1", DEEP + 1).and_then(|_| look(&folder));
+        fs::remove_dir_all(&folder).unwrap();
+        written.unwrap();
+        assert_eq!(serde_json::to_value(back.unwrap()).unwrap(), serde_json::to_value(&topic).unwrap());
+        assert_eq!((format, lost, flat), (DEEP, Ok(false), Ok(true)));
+        assert!(matches!(newer, Ok(Look::Newer)));
     }
 
     #[test]

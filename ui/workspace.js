@@ -185,7 +185,7 @@ async function saveOver(id, topic) {
 async function readTopic(id) {
   const opened = await invoke('load_topic', { id });
   if (!opened.rescue) return opened;
-  const kept = await choose('작업 폴더에 저장하지 못했던 글이 있습니다', [`「${opened.topic.title}」의 폴더에 쓰지 못해 이 컴퓨터에 따로 둔 것입니다. 되살리면 그때의 보드로 바꾸고 문답은 더합니다. 폴더에 있던 것은 사본으로 남깁니다.`], [['mine', '되살리기'], ['folder', '폴더에 있는 것을 쓰기']]);
+  const kept = await choose('작업 폴더에 저장하지 못했던 글이 있습니다', [`「${opened.topic.title}」의 폴더에 쓰지 못해 이 컴퓨터에 따로 둔 것입니다. 되살리면 그때의 보드로 바꾸고 문답은 더합니다. 폴더에 있던 것은 사본으로 남깁니다.`, ...(isDeep(opened.topic) && !isDeep(opened.rescue) ? ['따로 둔 보드에는 글의 단계가 없어, 되살리면 폴더의 보드에 쌓은 단계가 풀립니다.'] : [])], [['mine', '되살리기'], ['folder', '폴더에 있는 것을 쓰기']]);
   if (kept === 'mine') await saveOver(id, opened.rescue); else await invoke('drop_rescue', { id });
   return invoke('load_topic', { id });
 }
@@ -220,6 +220,6 @@ addEventListener('focus', lookOutside);
 $('saveOld').onclick = async () => {
   closePops();
   if (!await stored()) return;
-  try { await invoke('save_as_old', { id: cur }); say('앞 버전의 앱이 읽는 자리에 새 주제로 저장했습니다. 있던 주제는 그대로입니다', 8000); } catch (e) { say(`저장하지 못했습니다. ${e}`, 15000); }
+  try { await invoke('save_as_old', { id: cur }); say('앞 버전의 앱이 읽는 자리에 새 주제로 저장했습니다. 있던 주제는 그대로입니다' + (isDeep(state) ? '. 글의 단계는 옮겨지지 않아 같은 묶음 안에 나란히 놓입니다' : ''), 8000); } catch (e) { say(`저장하지 못했습니다. ${e}`, 15000); }
 };
 $('openFolder').onclick = () => { newTopic(); };

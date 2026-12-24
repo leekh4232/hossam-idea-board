@@ -36,7 +36,7 @@ const conf = { when: 'auto', ai: 'Claude Code', skin: 'studio', view: 'note', ap
 const pos = new Map(), els = new Map();
 const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const kindOf = s => /[?？]$|(까|나요|는가|는지|을지|ㄹ지)$/.test(s) ? '질문' : /(다|요|죠|자|네)[.!]?$/.test(s) && !/(필요|중요|개요)$/.test(s) && /\s/.test(s) ? '문장' : /\s/.test(s) && s.length > 9 ? '메모' : '단어';
-const newItem = text => ({ id: uid('i'), text, pinned: false, ai: false });
+const newItem = text => ({ id: uid('i'), text, pinned: false, ai: false, depth: 0 });
 // 가져온 대화의 글(imported)은 사람이 고쳐도 표시가 남고, 지금 AI로 보내도 된다고 확인한 것만 보낸다.
 const mayGo = i => !i.imported || i.imported.allowed.includes(conf.ai);
 const badgeOf = ({ ai, imported }) => imported ? `${SPOKEN[imported.who]} · ${imported.places[0]}${imported.places.length > 1 ? ` 외 ${imported.places.length - 1}곳` : ''}` : ai ? 'AI' : '';
@@ -56,7 +56,7 @@ const asFailure = e => e.text ? e : { kind: 'other', text: String(e) };
 
 function newGroup(name, more) {
   const used = [1, 2, 3, 4, 5, 6].map(c => [state.groups.filter(g => g.color === c).length, c]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  return Object.assign({ id: uid('g'), name, human: false, color: used[0][1], x: null, y: null, side: 0, items: [] }, more);
+  return Object.assign({ id: uid('g'), name, human: false, color: used[0][1], x: null, y: null, side: 0, folded: false, items: [] }, more);
 }
 // 글을 빈 곳에 놓아 만든 그룹의 이름. AI에 맡기기로 하면 이 함수만 바꾼다.
 // 가져온 글은 이름으로 옮겨 적지 않는다. 이름은 글과 달리 보내도 되는지 확인받지 않고 AI로 가기 때문이다.
@@ -81,18 +81,25 @@ const toFile = () => ({
   title: state.title, skin: state.skin,
   groups: state.groups.map(g => ({
     id: g.id, name: g.name, named_by: g.human ? 'human' : 'ai', color: g.color,
-    note: { x: g.x, y: g.y }, map: { side: g.side },
-    items: g.items.map(({ id, text, pinned, ai, imported }) => ({ id, text, pinned, ai, imported })),
+    note: { x: g.x, y: g.y }, map: { side: g.side }, folded: g.folded,
+    items: g.items.map(({ id, text, pinned, ai, imported, depth, folded, named_by }) => ({ id, text, pinned, ai, imported, depth, folded, named_by })),
   })),
   pending: state.pending.map(({ id, text, ai, imported }) => ({ id, text, ai, imported })),
   calls, draft: ans.value,
   talk: talk.status === 'idle' ? null : { topic: talk.topic, skipped: talk.skipped, skipped_sourced: talk.skipped_sourced, turns: talk.turns, now: talk.now, past: talk.past, queue: talk.queue },
 });
+// 앞 버전의 앱이 모르는 단계가 있으면 true다. src-tauri/src/store.rs의 is_deep과 같다.
+const isDeep = ({ groups }) => groups.some(g => g.items.some(i => i.depth || i.named_by));
+// 단계를 건너뛴 글은 앞 글의 바로 아래로 본다. 작업 폴더는 남이 준 것일 수도 있다.
+function leveled(items) {
+  let deepest = 0;
+  return items.map(i => { const depth = Math.min(i.depth || 0, deepest); deepest = depth + 1; return { ...i, depth }; });
+}
 function fromFile(f) {
   state = {
     title: f.title, skin: f.skin,
-    groups: f.groups.map(g => ({ id: g.id, name: g.name, human: g.named_by === 'human', color: g.color, x: g.note.x, y: g.note.y, side: g.map.side, items: g.items })),
-    pending: f.pending.map(i => ({ ...i, pinned: false })),
+    groups: f.groups.map(g => ({ id: g.id, name: g.name, human: g.named_by === 'human', color: g.color, x: g.note.x, y: g.note.y, side: g.map.side, folded: !!g.folded, items: leveled(g.items) })),
+    pending: f.pending.map(i => ({ ...i, pinned: false, depth: 0 })),
   };
   // 0.0.4까지는 가져온 글을 빈 곳에 놓으면 그 글이 이름이 되었다. 그 글이 보드에 그대로 있을 때만 알아볼 수 있다.
   const leaked = new Set([...allItems(), ...state.pending].filter(i => i.imported).map(shortName));

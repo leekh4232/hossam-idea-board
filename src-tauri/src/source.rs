@@ -645,7 +645,8 @@ pub fn keep(app: &AppHandle, topic: &str, source: &mut Source) -> Result<(), Str
 fn fill(app: &AppHandle, topic: &str, source: &mut Source) -> Result<(), String> {
     if matches!(source.origin.from, From::File) {
         let spot: Option<Spot> = store::load_kept(&store::kept_file(app, PLACES, topic, &source.id)?)?;
-        let path = source.origin.folder.take().map(|folder| folder.path);
+        let path = source.origin.folder.take().map(|folder| folder.path).filter(|path| crate::folder::stays_inside(path));
+        source.origin.inside = source.origin.inside.take().filter(|path| crate::folder::stays_inside(path));
         source.origin.at = file_name_of(Path::new(&source.origin.at));
         source.origin.copied = source.origin.copied.take().map(|name| file_name_of(Path::new(&name))).filter(|name| !name.is_empty());
         if let Some(inside) = &source.origin.inside {

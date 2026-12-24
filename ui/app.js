@@ -95,11 +95,11 @@ function fromFile(f) {
 // 적는 중인 답은 작업 폴더가 아니라 이 컴퓨터에 따로 둔다. 답을 보냈으면 문답을 저장한 뒤에 비운다.
 function persist() {
   if (!cur || clash) return;
-  const id = cur, data = toFile(), text = JSON.stringify({ ...data, draft: '' }), typed = ans.value;
+  const id = cur, data = toFile(), removed = [...talk.gone], text = JSON.stringify({ ...data, draft: '' }), typed = ans.value;
   // 앞의 저장이 끝난 뒤 저장해야 옛 내용이 새 내용을 덮지 않는다.
   if (text !== lastSaved) {
     lastSaved = text;
-    saving = saving.then(() => clash ? null : invoke('save_topic', { id, topic: data, force: false })).then(result => {
+    saving = saving.then(() => clash ? null : invoke('save_topic', { id, topic: data, removed, force: false })).then(result => {
       if (!result) return;
       if (result.conflict) {
         if (cur !== id) return say(`다른 곳에서도 바뀐 대화라, 이 화면의 글을 그 폴더의 「idea-board/${result.conflict}」로 따로 저장했습니다`, 15000);
@@ -632,9 +632,10 @@ let owed = false; // 대화를 기다리느라 미룬 정리가 있으면 true
 // status: idle(시작 전), ask(질문이 나와 있음), wait(AI를 기다림), fail(why에 까닭)
 // earlier: 화면에 아직 올리지 않은 앞의 문답 개수. 저장하지 않는다.
 // sourceFirst: 다음 질문은 자료를 근거로 받는다. 저장하지 않는다.
+// gone: 사람이 「이 답 고치기」로 뺀 문답의 번호. 앱은 이 번호의 파일만 지운다.
 // memory: 오래된 문답을 이어 적은 기억 { text, count, due }. memoryAfter: 이어 적지 못했으면 이만큼 끝난 문답이 쌓일 때까지 다시 부르지 않는다. 저장하지 않는다.
 // ai: 마지막으로 부른 AI. 기다리는 동안 설정에서 다른 AI로 바꿔도 이 호출은 그대로 간다. 저장하지 않는다.
-const newTalk = () => ({ topic: '', skipped: [], skipped_sourced: [], turns: [], now: null, status: 'idle', why: null, since: 0, run: 0, call: 0, ai: '', resumed: '', past: [], queue: [], sourceFirst: false, earlier: 0, memory: null, memoryAfter: 0 });
+const newTalk = () => ({ topic: '', skipped: [], skipped_sourced: [], turns: [], now: null, status: 'idle', why: null, since: 0, run: 0, call: 0, ai: '', resumed: '', past: [], queue: [], sourceFirst: false, earlier: 0, gone: [], memory: null, memoryAfter: 0 });
 const talkOn = () => app.dataset.way === 'talk';
 const isSplit = () => talkOn() && !!(state.groups.length || state.pending.length || talk.turns.some(t => t.done));
 const leftPad = () => isSplit() ? (innerWidth <= 1180 ? 380 : 440) : 0;
@@ -787,7 +788,7 @@ function redo(t) {
   }
   if (talk.now && talk.now.queued) talk.queue.unshift(talk.now);
   talk.past = talk.past.filter(w => !w.fresh); talk.sourceFirst = false;
-  talk.turns.pop(); hintsOpen = false;
+  talk.gone.push(talk.turns.pop().id); hintsOpen = false;
   Object.assign(talk, { now: t.ask, status: 'ask', why: null, resumed: '' });
   // 기다리는 동안 미리 적어 둔 글이 있으면 되돌린 답 아래에 남긴다.
   ans.value = [t.answer, ans.value.trim()].filter(Boolean).join('\n');
@@ -1042,12 +1043,7 @@ async function openTopic({ id }, seed = '') {
   if (id === cur || holdSheet() || cur && !await saved()) return false;
   let opened;
   try {
-    opened = await invoke('load_topic', { id });
-    if (opened.rescue) {
-      const kept = await choose('작업 폴더에 저장하지 못했던 글이 있습니다', [`「${opened.topic.title}」의 폴더에 쓰지 못해 이 컴퓨터에 따로 둔 것입니다. 되살리면 그때의 보드로 바꾸고 문답은 더합니다.`], [['mine', '되살리기'], ['folder', '폴더에 있는 것을 쓰기']]);
-      if (kept === 'mine') await saveOver(id, opened.rescue); else await invoke('drop_rescue', { id });
-      opened = await invoke('load_topic', { id });
-    }
+    opened = await readTopic(id);
   } catch (e) { say(String(e), 15000); if (gateState) gateState.error = String(e); return false; }
   if (mine !== opening) return false;
   show(id, opened);
@@ -1063,6 +1059,7 @@ async function newTopic(title = '') {
 }
 // 폴더에서 읽은 대화를 화면에 올린다.
 function show(id, { topic, earlier, modified, path }) {
+  const keepSheet = id === cur && isDirty();  // 같은 대화를 다시 읽을 때 보관하지 않은 발췌를 잃지 않게 한다
   if (cur) {
     if (drag) endDrag(null, true);
     stopTalk(); persist();
@@ -1075,7 +1072,7 @@ function show(id, { topic, earlier, modified, path }) {
   $('folderNow').textContent = path; inp.disabled = ans.disabled = false;
   state.pending.forEach(i => tried.add(i.id));
   if (talk.status === 'ask' && talk.turns.length) { const day = dayOf(modified); talk.resumed = `${day === '오늘' ? day : `${day}에`} 멈춘 질문에서 이어집니다.`; }
-  render(); renderTalk(true); grow(); fit(false); focusInput(); findRelated(); showSources(); loadMemory();
+  render(); renderTalk(true); grow(); fit(false); focusInput(); findRelated(); if (!keepSheet) showSources(); loadMemory();
 }
 async function listTopics() {
   await saved();
@@ -1158,7 +1155,7 @@ async function codexLogin() {
   signingIn = 0; say(why || '이 앱에서 쓸 Codex에 로그인했습니다', 6000);
   await showInstalled(); usageMayChange();
 }
-$('codexIn').onclick = codexLogin; $('codexStop').onclick = () => stopCall(signingIn);
+$('codexIn').onclick = codexLogin; $('codexStop').onclick = () => { if (signingIn) stopCall(signingIn); };
 $('codexOut').onclick = async () => {
   try { await invoke('codex_logout'); say('이 앱의 Codex에서 로그아웃했습니다'); } catch (e) { say(String(e), 8000); }
   await showInstalled(); usageMayChange();

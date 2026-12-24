@@ -5,9 +5,11 @@ use crate::read::Who;
 use crate::workspace;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::hash_map::RandomState;
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{ErrorKind, Write};
+use std::hash::{BuildHasher, Hasher};
+use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -307,7 +309,9 @@ pub fn move_old_board(app: AppHandle) -> Result<Option<String>, String> {
 
 #[tauri::command(async)]
 pub fn load_settings(app: AppHandle) -> Result<Loaded<Settings>, String> {
-    load(&data_file(&app, SETTINGS)?)
+    let path = data_file(&app, SETTINGS)?;
+    path.parent().into_iter().for_each(sweep);
+    load(&path)
 }
 
 #[tauri::command(async)]
@@ -338,9 +342,28 @@ pub fn modified_millis(path: &Path) -> std::io::Result<u64> {
     Ok(modified.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64)
 }
 
+/// 앱이 쓰는 파일 하나의 한도. 자료는 100만 자, 고친 발췌를 모두 더해도 이보다 한참 작다.
+pub const MAX_FILE: u64 = 128 * 1024 * 1024;
+
+/// 작업 폴더는 남이 준 것일 수도 있어, 끝없는 파일이나 파이프에 걸려 멈추지 않게 읽는다.
+pub fn read(path: &Path, max: u64) -> io::Result<Vec<u8>> {
+    let meta = fs::metadata(path)?;
+    if !meta.is_file() {
+        return Err(io::Error::other("파일이 아니라 읽지 않았습니다."));
+    }
+    let mut bytes = Vec::new();
+    if meta.len() <= max {
+        File::open(path)?.take(max + 1).read_to_end(&mut bytes)?;
+    }
+    if meta.len().max(bytes.len() as u64) > max {
+        return Err(io::Error::other(format!("{}MB보다 커서 읽지 않았습니다.", max.div_ceil(1024 * 1024))));
+    }
+    Ok(bytes)
+}
+
 /// 읽을 수 없는 내용이면 덮어쓰지 않도록 이름을 바꿔 보존한다.
 pub fn load<T: DeserializeOwned>(path: &Path) -> Result<Loaded<T>, String> {
-    let bytes = match fs::read(path) {
+    let bytes = match read(path, MAX_FILE) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == ErrorKind::NotFound => {
             return Ok(Loaded { data: None, kept: None })
@@ -376,12 +399,13 @@ pub fn save_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
+        // 이름을 미리 알 수 있으면 그 자리에 둔 링크를 따라 폴더 밖의 파일을 덮어쓸 수 있다.
         let mut temp = path.as_os_str().to_owned();
-        temp.push(".tmp");
-        let mut file = File::create(&temp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        fs::rename(&temp, path)
+        temp.push(format!(".{:016x}{TEMP}", RandomState::new().build_hasher().finish()));
+        let mut file = File::create_new(&temp)?;
+        let done = file.write_all(bytes).and_then(|_| file.sync_all());
+        drop(file);
+        done.and_then(|_| fs::rename(&temp, path)).inspect_err(|_| drop(fs::remove_file(&temp)))
     };
     // 동기화 프로그램이나 백신이 파일을 잠깐 잡고 있을 수 있어 1초 안에서 다시 쓴다.
     let mut written = write();
@@ -393,6 +417,21 @@ pub fn save_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
         written = write();
     }
     written.map_err(|e| format!("{}: {e}", path.display()))
+}
+
+const TEMP: &str = ".tmp";
+
+/// 쓰다가 꺼져 남은 임시 파일을 치운다. 다른 컴퓨터에서 쓰는 중인 것일 수 있어 하루가 지난 것만 지운다.
+pub fn sweep(dir: &Path) {
+    let ours = |name: &str| {
+        name.strip_suffix(TEMP).and_then(|name| name.rsplit_once('.')).is_some_and(|(_, id)| id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+    };
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let age = entry.metadata().and_then(|meta| meta.modified()).ok().and_then(|at| at.elapsed().ok());
+        if entry.file_name().to_str().is_some_and(ours) && age.is_some_and(|age| age > Duration::from_secs(24 * 60 * 60)) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
 }
 
 /* ---------- 주제마다 따로 두는 것 ---------- */
@@ -436,6 +475,12 @@ pub fn load_kept<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, String> 
 
 /// 번호의 차례로 돌려준다. 번호는 만든 시각으로 시작하므로 넣은 차례가 된다.
 pub fn list_kept<T: DeserializeOwned>(dir: &Path) -> Result<Kept<T>, String> {
+    let Kept { items, problems } = list_named(dir)?;
+    Ok(Kept { items: items.into_iter().map(|(_, item)| item).collect(), problems })
+}
+
+/// 파일 이름의 번호와 함께 준다.
+pub fn list_named<T: DeserializeOwned>(dir: &Path) -> Result<Kept<(String, T)>, String> {
     let mut list = Kept { items: Vec::new(), problems: Vec::new() };
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -446,11 +491,9 @@ pub fn list_kept<T: DeserializeOwned>(dir: &Path) -> Result<Kept<T>, String> {
     paths.sort();
     for path in paths {
         let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
-        if !name.strip_suffix(".json").is_some_and(is_id) {
-            continue;
-        }
+        let Some(id) = name.strip_suffix(".json").filter(|id| is_id(id)) else { continue };
         match load_kept(&path) {
-            Ok(item) => list.items.extend(item),
+            Ok(item) => list.items.extend(item.map(|item| (id.to_string(), item))),
             Err(problem) => list.problems.push(problem),
         }
     }

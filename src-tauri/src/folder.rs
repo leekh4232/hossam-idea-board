@@ -16,7 +16,7 @@ use std::cmp::Ordering as Order;
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::thread;
@@ -91,6 +91,15 @@ impl Folder {
 /// 상대 경로를 운영체제의 경로로 바꾼다. 폴더를 벗어나는지는 열 때 guard가 본다.
 pub fn place(root: &str, path: &str) -> PathBuf {
     path.split('/').fold(PathBuf::from(root), |dir, name| dir.join(name))
+}
+
+/// 폴더 안에만 머무는 상대 경로인지. 남이 준 작업 폴더에 적힌 경로를 쓰기 전에 본다.
+/// 윈도우에서는 `\\서버\공유`나 `C:`를 이으면 앞의 폴더가 버려지고, 있는지 보기만 해도 그 서버에 접속한다.
+pub fn stays_inside(path: &str) -> bool {
+    path.split('/').all(|name| {
+        let mut parts = Path::new(name).components();
+        matches!((parts.next(), parts.next()), (Some(Component::Normal(only)), None) if only == name)
+    })
 }
 
 /* ---------- 훑기 ---------- */

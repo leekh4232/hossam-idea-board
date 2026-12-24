@@ -50,6 +50,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             store::move_old_board,
             workspace::list_topics,
+            workspace::check_topic,
             workspace::find_topics,
             workspace::pick_parent,
             workspace::pick_workspace,

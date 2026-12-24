@@ -380,7 +380,10 @@ fn talk_about(request: &Value) -> Vec<(String, f64)> {
 
 #[tauri::command]
 pub fn stop_ai(call: u64) {
-    STOPPED.lock().unwrap().push(call);
+    // 0은 번호 없이 부른 것(로그인 확인)이라, 넣으면 그 뒤로 언제나 멈춘다.
+    if call != 0 {
+        STOPPED.lock().unwrap().push(call);
+    }
 }
 
 /// 앱을 끄는 중이면 true다.

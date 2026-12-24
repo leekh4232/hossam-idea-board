@@ -158,10 +158,15 @@ fn tidy_items(items: &mut Vec<Item>, count: usize, sent: &[Passage]) {
 #[tauri::command(async)]
 pub fn list_drafts(app: AppHandle, topic: String) -> Result<Kept<Draft>, String> {
     let dir = store::kept_dir(&app, DRAFTS, &topic)?;
-    let Kept { items, mut problems } = store::list_kept::<Draft>(&dir)?;
+    let Kept { items, mut problems } = store::list_named::<Draft>(&dir)?;
     let mut drafts = Vec::new();
-    for mut draft in items {
-        match read_text(&dir.join(format!("{}.md", draft.id))) {
+    for (id, mut draft) in items {
+        // JSON에 적힌 번호는 꾸민 것일 수 있어, 폴더 밖을 가리키지 못하게 파일 이름의 번호만 쓴다.
+        if draft.id != id {
+            problems.push(format!("편집본의 번호가 파일 이름과 달라 열지 않았습니다. {id}.json"));
+            continue;
+        }
+        match read_text(&dir.join(format!("{id}.md"))) {
             Ok(Some(text)) => {
                 draft.seen = store::hash(text.as_bytes());
                 draft.text = text;
@@ -183,7 +188,10 @@ fn read_text(path: &Path) -> Result<Option<String>, String> {
     match fs::symlink_metadata(path) {
         Err(_) => Ok(None),
         Ok(meta) if !meta.is_file() => Err(format!("편집본의 글 파일이 링크나 폴더라 읽지 않았습니다. {}", path.display())),
-        Ok(_) => fs::read_to_string(path).map(Some).map_err(|e| format!("편집본의 글을 읽지 못했습니다. {}: {e}", path.display())),
+        Ok(_) => {
+            let text = store::read(path, store::MAX_FILE).and_then(|bytes| String::from_utf8(bytes).map_err(std::io::Error::other));
+            text.map(Some).map_err(|e| format!("편집본의 글을 읽지 못했습니다. {}: {e}", path.display()))
+        }
     }
 }
 

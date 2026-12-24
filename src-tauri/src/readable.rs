@@ -65,7 +65,7 @@ fn put(dir: &Path, name: &str, body: &str) -> Result<(), String> {
     let path = dir.join(format!("{name}.md"));
     let text = sealed(body);
     if fs::symlink_metadata(&path).is_ok() {
-        let now = fs::read_to_string(&path).unwrap_or_default();
+        let now = store::read(&path, store::MAX_FILE).ok().and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_default();
         if now == text {
             return Ok(());
         }

@@ -56,10 +56,6 @@ pub struct Olds {
 #[tauri::command(async)]
 pub fn old_topics(app: AppHandle) -> Result<Olds, String> {
     let moved = moved(&app)?;
-    // 복사하다 꺼진 것은 다시 복사할 때까지 목록에 보이지 않게 한다.
-    for unfinished in moved.values().filter(|one| !one.done) {
-        workspace::forget_topic(app.clone(), unfinished.id.clone())?;
-    }
     let mut olds = Olds { topics: Vec::new(), problems: Vec::new() };
     let dir = store::data_file(&app, TOPICS)?;
     for id in ids_in(&dir) {
@@ -82,21 +78,24 @@ pub fn old_topics(app: AppHandle) -> Result<Olds, String> {
 pub fn copy_old_topic(app: AppHandle, id: String) -> Result<(), String> {
     let path = store::topic_file(&app, &id)?;
     let modified = store::modified_millis(&path).map_err(|e| e.to_string())?;
-    let old: Topic = load_kept(&path)?.ok_or("앞 버전의 주제 파일이 없습니다.")?;
+    let mut old: Topic = load_kept(&path)?.ok_or("앞 버전의 주제 파일이 없습니다.")?;
     let mut moved = moved(&app)?;
     let (new, folder) = match moved.get(&id) {
-        Some(one) if !one.done && one.modified == modified && Path::new(&one.path).is_dir() => (one.id.clone(), PathBuf::from(&one.path)),
+        Some(one) if !one.done && one.modified == modified && workspace::is_talk(Path::new(&one.path), &one.id) => {
+            // 다 확인해 대화가 된 뒤에 꺼졌다. 그 뒤로 고쳤을 수 있어 다시 쓰지 않는다.
+            workspace::register(&app, &one.id, Path::new(&one.path), &old.title)?;
+            moved.entry(id).and_modify(|one| one.done = true);
+            return keep_moved(&app, &moved);
+        }
+        Some(one) if !one.done && one.modified == modified && workspace::is_half_copied(Path::new(&one.path)) => (one.id.clone(), PathBuf::from(&one.path)),
         // 처음이면 번호를 그대로 써, 등록한 폴더처럼 이 컴퓨터에 둔 것이 이어진다.
         before => (if before.is_none() { id.clone() } else { workspace::new_id() }, workspace::folder_for(&app, &old.title)?),
     };
     let one = Move { id: new.clone(), path: folder.display().to_string(), modified, done: false };
     moved.insert(id.clone(), one);
     keep_moved(&app, &moved)?;
-    workspace::settle(&app, &folder, &new, &old)?;
-    if let Err(why) = copy(&app, &id, &new, old) {
-        workspace::forget_topic(app, new)?;
-        return Err(format!("{why} 앞 버전의 원본은 그대로이고, 복사하다 만 폴더는 남아 있습니다. {}", folder.display()));
-    }
+    workspace::copy_into(&app, &folder, &new, &mut old, |old| copy(&app, &id, &new, old))
+        .map_err(|why| format!("{why} 앞 버전의 원본은 그대로이고, 복사하다 만 폴더는 남아 있습니다. {}", folder.display()))?;
     moved.entry(id).and_modify(|one| one.done = true);
     keep_moved(&app, &moved)
 }
@@ -106,8 +105,8 @@ fn value(data: &impl Serialize) -> Result<Value, String> {
 }
 
 /// 보드와 대화는 이미 썼다. 나머지를 복사하고, 모두 다시 읽어 원본과 견준다.
-fn copy(app: &AppHandle, id: &str, new: &str, mut old: Topic) -> Result<(), String> {
-    let before = value(&old)?;
+fn copy(app: &AppHandle, id: &str, new: &str, old: &mut Topic) -> Result<(), String> {
+    let before = value(old)?;
     store::save(&store::kept_file(app, CONSENT, new, workspace::BOARD)?, &old.take_permits())?;
     store::save(&store::kept_file(app, TYPING, new, workspace::ANSWER)?, &json!({ "text": old.draft }))?;
     if value(&workspace::read_all(app, new)?)? != before {
@@ -116,7 +115,9 @@ fn copy(app: &AppHandle, id: &str, new: &str, mut old: Topic) -> Result<(), Stri
     let sources = old_dir(app, SOURCES, id)?;
     for name in ids_in(&sources) {
         let mut source: Source = load_kept(&sources.join(format!("{name}.json")))?.ok_or("자료를 읽지 못했습니다.")?;
-        let before = value(&source)?;
+        let mut before = value(&source)?;
+        // 읽을 때마다 세는 값이라 원본에는 없다.
+        before.as_object_mut().and_then(|before| before.remove("total"));
         source::keep(app, new, &mut source)?;
         if !includes(&value(&source::load(app, new, &name)?)?, &before) {
             return Err("복사한 자료가 원본과 달라 멈췄습니다.".into());
@@ -174,7 +175,7 @@ fn ids_in(dir: &Path) -> Vec<String> {
 fn copy_files(from: &Path, to: &Path) -> Result<(), String> {
     for id in ids_in(from) {
         let name = format!("{id}.json");
-        let read = |dir: &Path| fs::read(dir.join(&name)).map_err(|e| format!("{}: {e}", dir.join(&name).display()));
+        let read = |dir: &Path| store::read(&dir.join(&name), store::MAX_FILE).map_err(|e| format!("{}: {e}", dir.join(&name).display()));
         let bytes = read(from)?;
         store::save_bytes(&to.join(&name), &bytes)?;
         if read(to)? != bytes {

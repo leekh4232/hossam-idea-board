@@ -4,17 +4,19 @@
 const gate = $('gate'), RECENT = 5;
 let gateDone = null;   // 화면이 끝나면 'new'(새 대화), 'open'(있던 대화), null(닫음)을 받는다
 let gateState = null;  // { list, olds, title, asked(다른 화면에서 정해 준 제목), error, note, found, later }
-let asking = false;    // choose로 묻는 중이면 true
+let asking = false;    // choose로 묻는 중이면 true. 그동안 이 화면의 다른 내용은 그리지 않는다
+let questions = Promise.resolve();
 
 /* ---------- 여닫기 ---------- */
 function openGate() { if (!gate.open) gate.showModal(); }
 function endGate(result) {
   const done = gateDone; gateDone = null;
-  gate.close(); if (cur) focusInput(); if (done) done(result);
+  if (!asking) gate.close();
+  if (cur) focusInput(); if (done) done(result);
 }
 // 폴더를 정하지 않았으면 닫지 않는다. 바깥을 눌러도 닫지 않는다.
-gate.oncancel = e => { e.preventDefault(); if (cur && gateDone && !gateState.note) endGate(null); };
-gate.onclose = () => { if (gateDone || asking) gate.showModal(); };
+gate.oncancel = e => { e.preventDefault(); if (cur && gateDone && !asking && !gateState.note) endGate(null); };
+gate.onclose = () => { if (gateDone || asking) openGate(); };
 async function showGate(title = '') {
   if (gateDone) endGate(null);
   const answer = new Promise(done => { gateDone = done; });
@@ -39,11 +41,12 @@ async function inGate(note, run) {
   if (gateDone) drawGate(true);
   return result;
 }
-// 고를 것이 있을 때 이 화면으로 묻고, 고른 값을 준다. 앱을 멈춰 두는 질문에만 쓴다.
-function choose(title, lines, options) {
+// 고를 것이 있을 때 이 화면으로 묻고, 고른 값을 준다. 앱을 멈춰 두는 질문에만 쓴다. 겹치면 차례로 묻는다.
+function choose(...question) { return questions = questions.then(() => ask(...question)); }
+function ask(title, lines, options) {
   return new Promise(done => {
     const row = make('div', 'row'); asking = true;
-    row.append(...options.map(([value, text], n) => button('btn' + (n ? '' : ' main'), text, () => { asking = false; if (gateDone) drawGate(); else gate.close(); done(value); })));
+    row.append(...options.map(([value, text], n) => button('btn' + (n ? '' : ' main'), text, () => { asking = false; if (gateDone) drawGate(true); else gate.close(); done(value); })));
     gate.replaceChildren(make('h2', '', title), ...lines.map(line => make('p', '', line)), row, make('div', 'end'));
     openGate(); row.firstChild.focus();
   });
@@ -96,10 +99,22 @@ async function forgetFolderOf(t, after) { try { await invoke('forget_topic', { i
 /* ---------- 그리기 ---------- */
 const whenOf = t => Date.now() - t.modified < 60000 ? '방금' : dayOf(t.modified);
 // open은 대화를 여는 함수, after는 폴더를 다시 찾거나 뺀 뒤에 할 일, tell은 까닭을 보이는 함수다.
-function topicRow(t, open, after, tell) {
+// 폴더가 있는지는 줄마다 따로 확인한다. 끊긴 네트워크 폴더가 하나 있어도 나머지는 바로 쓸 수 있다.
+function topicRow(t, ...acts) {
+  if (!t.checked) {
+    t.checked = true;
+    invoke('check_topic', { id: t.id }).then(now => {
+      const old = t.row, focused = old.contains(document.activeElement);
+      old.replaceWith(topicRow(Object.assign(t, now), ...acts));
+      if (focused) (t.row.matches('button') ? t.row : t.row.querySelector('button')).focus();
+    }).catch(() => {});
+  }
+  return t.row = rowEl(t, ...acts);
+}
+function rowEl(t, open, after, tell) {
   if (!t.missing) {
     const el = button('file', '', () => open(t)), s = make('span'); el.setAttribute('aria-current', t.id === cur); el.title = t.path;
-    s.append(make('b', '', t.title), `답 ${t.answers}개, ${whenOf(t)}`); el.append(s); return el;
+    s.append(make('b', '', t.title), `답 ${t.answers}개, ${whenOf(t)}${t.first ? ' · Enter로 이어 가기' : ''}`); el.append(s); return el;
   }
   const el = make('div', 'lost'), row = make('div', 'row');
   row.append(button('small', '다시 찾기', async () => tell(await findFolder(t, after))), button('small', '목록에서 빼기', async () => tell(await forgetFolderOf(t, after))));
@@ -107,6 +122,7 @@ function topicRow(t, open, after, tell) {
   return el;
 }
 function drawGate(first) {
+  if (asking) return;
   const { list, olds, title, asked, error, note, found, later } = gateState, { topics, last, parent } = list;
   const reload = async () => { gateState.note = '대화 목록을 읽는 중입니다'; await refreshGate(); }, tell = why => { if (why) { gateState.error = why; drawGate(); } };
   const open = t => inGate('대화를 여는 중입니다', () => enter(t.id, 'open'));
@@ -124,8 +140,9 @@ function drawGate(first) {
   const recent = [...topics.filter(t => t.id === last), ...topics.filter(t => t.id !== last)].slice(0, RECENT);
   let focus = null;
   if (recent.length && !asked) {
+    recent[0].first = recent[0].id === last;
     const rows = make('div', 'recent'); rows.append(...recent.map(t => topicRow(t, open, reload, tell)));
-    if (recent[0].id === last && !recent[0].missing) { focus = rows.firstChild; focus.firstChild.append(' · Enter로 이어 가기'); }
+    if (recent[0].first && !recent[0].missing) focus = rows.firstChild;
     body.push(make('h3', '', '지난 대화'), rows);
     if (topics.length > RECENT) body.push(make('p', '', `나머지 ${topics.length - RECENT}개는 연 뒤에 왼쪽 위 「주제 목록」에서 찾을 수 있습니다.`));
   }
@@ -155,28 +172,43 @@ function drawGate(first) {
 async function settleClash(id, file) {
   clash = true;
   const mine = toFile(), kept = await choose('이 대화가 다른 곳에서도 바뀌었습니다', [
-    `이 화면의 글은 「idea-board/${file}」로 따로 저장했습니다. 어느 쪽으로 이어 갈지 골라 주세요. 어느 쪽을 골라도 두 곳에서 답한 문답은 지우지 않습니다.`,
+    `이 화면의 글은 「idea-board/${file}」로 따로 저장했습니다. 어느 쪽으로 이어 갈지 골라 주세요. 어느 쪽을 골라도 두 곳에서 답한 문답은 지우지 않고, 이 화면의 것을 고르면 폴더에 있던 것을 같은 자리에 사본으로 남깁니다.`,
   ], [['folder', '폴더에 있는 것으로 이어 가기'], ['mine', '이 화면의 것으로 이어 가기']]);
   try { if (kept === 'mine') await saveOver(id, mine); } catch (e) { say(String(e), 15000); }
   await reload(id);
 }
 async function saveOver(id, topic) {
-  const result = await invoke('save_topic', { id, topic, force: true });
+  const result = await invoke('save_topic', { id, topic, removed: [], force: true });
   if (result.rescued) throw result.rescued;
 }
+// 폴더의 대화를 읽는다. 쓰지 못해 따로 둔 글이 있으면 먼저 되살릴지 묻는다.
+async function readTopic(id) {
+  const opened = await invoke('load_topic', { id });
+  if (!opened.rescue) return opened;
+  const kept = await choose('작업 폴더에 저장하지 못했던 글이 있습니다', [`「${opened.topic.title}」의 폴더에 쓰지 못해 이 컴퓨터에 따로 둔 것입니다. 되살리면 그때의 보드로 바꾸고 문답은 더합니다. 폴더에 있던 것은 사본으로 남깁니다.`], [['mine', '되살리기'], ['folder', '폴더에 있는 것을 쓰기']]);
+  if (kept === 'mine') await saveOver(id, opened.rescue); else await invoke('drop_rescue', { id });
+  return invoke('load_topic', { id });
+}
 async function reload(id) {
-  clash = true;  // 화면의 옛 내용을 다시 쓰지 않는다
-  try { const opened = await invoke('load_topic', { id }); if (cur === id) show(id, opened); } catch (e) { clash = false; say(String(e), 15000); }
+  if (cur !== id) return;
+  // 읽는 동안 화면의 옛 내용을 쓰지 않고, 새로 적은 것이 사라지지 않게 입력도 막는다.
+  const lock = on => { board.inert = inp.disabled = ans.disabled = on; };
+  clash = true; lock(true);
+  try { const opened = await readTopic(id); if (cur === id) show(id, opened); }
+  catch (e) { if (cur === id) clash = false; say(String(e), 15000); }
+  lock(false);
 }
 let looking = false;
 async function lookOutside() {
   if (!cur || looking || clash || gate.open || talk.status === 'wait' || busy || drag || working) return;
   const id = cur; looking = true;
   try {
-    await saving;
+    // 저장하지 못한 것이 있으면 다시 읽지 않고 저장부터 다시 한다. 바깥에서도 바뀌었으면 그때 묻는다.
+    if (!await stored()) { looking = false; return; }
     const changed = await invoke('topic_changed', { id });
     if (changed && cur === id && !clash) {
-      if (!sheet.hidden) say('이 대화가 다른 곳에서 바뀌었습니다. 자료 화면을 닫고 이 창으로 돌아오면 다시 읽습니다', 8000);
+      if (isDirty()) say('이 대화가 다른 곳에서 바뀌었습니다. 자료에서 확인하지 않은 변경을 먼저 보관하거나 버린 뒤 이 창으로 돌아오면 다시 읽습니다', 8000);
+      else if (!sheet.hidden) say('이 대화가 다른 곳에서 바뀌었습니다. 자료 화면을 닫고 이 창으로 돌아오면 다시 읽습니다', 8000);
       else { await reload(id); say('다른 곳에서 바뀐 내용을 다시 읽었습니다', 6000); }
     }
   } catch (e) { say(String(e), 10000); }

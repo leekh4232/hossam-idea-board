@@ -164,15 +164,17 @@ function saveSettings() { return settingsSaving = settingsSaving.then(() => invo
 
 /* ---------- 크기 재기 ---------- */
 const cache = new Map();
-const probe = Object.assign(document.createElement('div'), { innerHTML: '<span class="txt"></span><button class="ai">AI</button>' });
+const probe = Object.assign(document.createElement('div'), { innerHTML: '<span class="txt"></span><button class="ai">AI</button><button class="more"></button>' });
 const probeT = Object.assign(document.createElement('div'), { className: 'probe-t' });
 world.append(probe, probeT);
-function sizeOf(item, leaf) {
-  const { text } = item, badge = badgeOf(item), key = `${leaf}${badge}\n${text}`;
+// shape: 마인드맵의 leaf, 들어간 단계의 card, 포스트잇에 적힌 한 줄이면 빈 글자. more: 글 끝에 적을 하위의 개수.
+function sizeOf(item, shape, more = 0) {
+  const { text } = item, badge = badgeOf(item), leaf = shape === 'leaf', key = `${shape} ${more} ${badge}\n${text}`;
   if (!cache.has(key)) {
-    probe.className = 'item probe' + (leaf ? ' leaf' : '');
-    probe.style.width = leaf ? 'max-content' : ITEM_W + 'px'; probe.style.maxWidth = leaf ? '260px' : 'none';
-    probe.firstChild.textContent = text; probe.lastChild.textContent = badge; probe.lastChild.hidden = !badge;
+    probe.className = `item probe ${shape}`;
+    probe.style.width = leaf ? 'max-content' : (shape ? W : ITEM_W) + 'px'; probe.style.maxWidth = leaf ? '260px' : 'none';
+    const [txt, ai, count] = probe.children;
+    txt.textContent = text; ai.textContent = badge; ai.hidden = !badge; count.textContent = `+${more}`; count.hidden = !more;
     cache.set(key, { w: probe.offsetWidth + (leaf ? 1 : 0), h: probe.offsetHeight });
   }
   return cache.get(key);
@@ -186,14 +188,50 @@ function titleWidth(text, big) {
 
 /* ---------- 배치 ---------- */
 const hit = (a, b) => a.x < b.x + b.w + GAP && b.x < a.x + a.w + GAP && a.y < b.y + b.h + GAP && b.y < a.y + a.h + GAP;
+// 포스트잇에서 들어간 자리. 그룹이나 글의 번호이고, 전체이면 null이다. 저장하지 않는다.
+let entered = null;
+// 들어간 자리 { g, i }. 마인드맵이거나, 전체이거나, 그 글이 없어졌으면 null이다.
+function levelAt() {
+  const g = !isMap() && entered && (state.groups.find(o => o.id === entered) || groupOf(entered));
+  return g ? { g, i: g.items.find(o => o.id === entered) } : null;
+}
+// 바로 아래의 글과 그 글에 딸린 하위의 개수. i가 없으면 그룹 바로 아래의 글이다.
+function kidsOf({ items }, i) {
+  const list = [], at = i ? atOf(items, i.id) : -1, end = i ? endOf(items, at) : items.length;
+  for (let n = at + 1, next; n < end; n = next) { next = endOf(items, n); list.push({ i: items[n], count: next - n - 1 }); }
+  return list;
+}
 // 지금 보기에 그릴 상자 { id, g, i, kids, more }. 그리기, 끌기, 키보드, 내보내기가 함께 쓴다.
 // i: 글. 그룹의 상자에는 없다. kids: 하위가 있으면 true. more: 보이지 않는 하위 글의 개수.
+// card: 들어간 단계에서 글 하나가 포스트잇 한 장이면 true. line: 그 포스트잇에 한 줄로 줄여 적은 글이면 true.
 let shown = [];
 const boxOf = id => shown.find(b => b.id === id);
-function layoutNotes(fixed) {
+const columns = () => Math.min(5, Math.max(3, Math.floor((board.clientWidth - leftPad() - 60) / (W + GAP))));
+const LINES = 3, LINE = 32, FOOT = 38;  // 들어간 단계의 포스트잇에 적을 하위의 줄 수, 한 줄의 높이, 단추가 놓일 아래쪽
+// 들어간 단계의 포스트잇은 자리를 저장하지 않고 차례대로 늘어놓는다.
+function layoutLevel({ g, i }) {
+  const cols = columns();
+  let y = 0, tall = 0;
   shown = [];
-  for (const g of state.groups) { g.w = W; g.h = Math.max(112, HEAD + 14 + g.items.reduce((s, i) => s + sizeOf(i, false).h + 2, 0)); }
-  const cols = Math.min(5, Math.max(3, Math.floor((board.clientWidth - leftPad() - 60) / (W + GAP))));
+  kidsOf(g, i).forEach(({ i: card, count }, n) => {
+    const lines = kidsOf(g, card).slice(0, LINES), x = n % cols * (W + GAP), head = sizeOf(card, 'card').h;
+    if (n && !(n % cols)) { y += tall + GAP; tall = 0; }
+    const h = Math.max(112, head + lines.length * (LINE + 2) + FOOT);
+    shown.push({ id: card.id, g, i: card, card: true, kids: count > 0, more: lines.reduce((left, l) => left - 1 - l.count, count) });
+    pos.set(card.id, { x, y, w: W, h }); tall = Math.max(tall, h);
+    lines.forEach((l, at) => {
+      shown.push({ id: l.i.id, g, i: l.i, line: true, kids: l.count > 0, more: l.count });
+      pos.set(l.i.id, { x: x + 8, y: y + head + at * (LINE + 2), w: ITEM_W, h: LINE });
+    });
+  });
+}
+function layoutNotes(fixed) {
+  const at = levelAt();
+  if (at) return layoutLevel(at);
+  shown = [];
+  const lines = new Map(state.groups.map(g => [g, kidsOf(g).map(({ i, count }) => ({ id: i.id, g, i, kids: count > 0, more: count, h: sizeOf(i, '', count).h }))]));
+  for (const g of state.groups) { g.w = W; g.h = Math.max(112, HEAD + 14 + lines.get(g).reduce((s, l) => s + l.h + 2, 0)); }
+  const cols = columns();
   const placed = [];
   const push = g => { for (let o; (o = placed.find(p => hit(g, p)));) g.y = o.y + o.h + GAP; placed.push(g); };
   const known = state.groups.filter(g => g.x !== null).sort((a, b) => (b === fixed) - (a === fixed) || a.y - b.y);
@@ -211,10 +249,8 @@ function layoutNotes(fixed) {
   for (const g of state.groups) {
     pos.set(g.id, { x: g.x, y: g.y, w: g.w, h: g.h });
     let y = g.y + HEAD;
-    shown.push({ id: g.id, g, kids: true, more: 0 });
-    for (const i of g.items) {
-      shown.push({ id: i.id, g, i, kids: false, more: 0 });
-      const h = sizeOf(i, false).h; pos.set(i.id, { x: g.x + 8, y, w: ITEM_W, h }); y += h + 2; }
+    shown.push({ id: g.id, g, kids: true, more: 0 }, ...lines.get(g));
+    for (const { id, h } of lines.get(g)) { pos.set(id, { x: g.x + 8, y, w: ITEM_W, h }); y += h + 2; }
   }
 }
 const mapLinks = [], zones = new Map();  // zones: 마인드맵에서 그룹마다 글을 받는 자리
@@ -225,7 +261,7 @@ function planOf(g) {
   const list = [], under = [];
   for (let n = 0; n < g.items.length && !g.folded;) {
     const i = g.items[n], end = endOf(g.items, n), kids = end - n - 1;
-    list.push({ id: i.id, g, i, kids: kids > 0, more: i.folded ? kids : 0, ...sizeOf(i, true) });
+    list.push({ id: i.id, g, i, kids: kids > 0, more: i.folded ? kids : 0, ...sizeOf(i, 'leaf') });
     n = i.folded ? end : n + 1;
   }
   for (const b of [...list].reverse()) {
@@ -288,12 +324,13 @@ function makeItem(i) {
   return el;
 }
 // 상자 하나의 모양과 글. 내보내기(export.js)도 이것으로 사본을 만든다.
-function dress(el, { g, i, kids, more }) {
+function dress(el, { g, i, kids, more, card, line }) {
   const map = isMap(), fold = el.querySelector('.more');
-  el.className = `${i ? 'item' : 'group'} c${g.color}${map ? i ? ' leaf' : ' pill' : ''}${map && g.side < 0 ? ' left' : ''}`;
-  fold.hidden = !map || !kids; fold.classList.toggle('on', more > 0); fold.textContent = more ? `+${more}` : '−';
-  fold.title = more ? `접힌 글 ${more}개 펼치기` : '하위 접기'; fold.setAttribute('aria-label', fold.title);
-  const hiding = more ? `, 접힌 하위 ${more}개` : '';
+  el.className = `${i ? 'item' : 'group'} c${g.color}${map ? i ? ' leaf' : ' pill' : ''}${map && g.side < 0 ? ' left' : ''}${card ? ' card' : ''}${line ? ' line' : ''}`;
+  // 포스트잇에서는 접지 않고 안으로 들어간다.
+  fold.hidden = !kids && (map || !card); fold.classList.toggle('on', more > 0); fold.textContent = more ? `+${more}` : map ? '−' : i ? '들어가기' : '›';
+  fold.title = map ? more ? `접힌 글 ${more}개 펼치기` : '하위 접기' : more ? `더 있는 하위 글 ${more}개를 보러 들어가기` : '들어가기'; fold.setAttribute('aria-label', fold.title);
+  const hiding = more ? `, 보이지 않는 하위 ${more}개` : '';
   if (!i) {
     const t = el.firstChild;
     if (t.contentEditable !== 'plaintext-only') t.textContent = g.name;
@@ -304,26 +341,26 @@ function dress(el, { g, i, kids, more }) {
   if (text.contentEditable !== 'plaintext-only') text.textContent = i.text;
   badge.textContent = badgeOf(i); badge.hidden = !badge.textContent;
   badge.title = i.imported ? `가져온 대화 「${i.imported.name}」의 ${i.imported.places.join(', ')}. 누르면 원문을 보여 줌` : 'AI가 정리한 글. 누르면 어느 답에서 나왔는지 보여 줌';
-  el.setAttribute('aria-label', `${kind}${i.imported ? `, 가져온 대화의 ${badge.textContent}` : i.ai ? ', AI가 정리한 글' : ''}${map ? `, ${i.depth + 1}단계` : ''}${hiding}: ${i.text}`);
+  el.setAttribute('aria-label', `${kind}${i.imported ? `, 가져온 대화의 ${badge.textContent}` : i.ai ? ', AI가 정리한 글' : ''}${map || card || line ? `, ${i.depth + 1}단계` : ''}${hiding}: ${i.text}`);
 }
 // from: 미분류에서 날아올 글의 처음 자리. fixed: 방금 놓아서 자리를 지킬 그룹.
 function render({ from, fixed } = {}) {
   const map = isMap(), live = new Set();
   layoutNotes(fixed); if (map) layoutMap();
   for (const box of shown) {
-    const { id, g, i } = box, p = pos.get(id);
+    const { id, g, i, card } = box, p = pos.get(id);
     live.add(id);
     let el = els.get(id); const born = !el;
     if (born) { el = i ? makeItem(i) : makeGroup(g); els.set(id, el); world.append(el); }
     dress(el, box);
-    el.style.zIndex = state.groups.indexOf(g) * 2 + (i ? 2 : 1);
+    el.style.zIndex = state.groups.indexOf(g) * 2 + (i && !card ? 2 : 1);
     if (born) {
       const start = from && from.get(id);
       el.style.transition = 'none';
       if (start) place(el, { ...p, ...start }); else { place(el, p); el.style.opacity = 0; }
       void el.offsetWidth; el.style.transition = ''; el.style.opacity = '';
     }
-    place(el, p); if (!i) el.style.height = p.h + 'px';
+    place(el, p); el.style.height = i && !card ? '' : p.h + 'px';
   }
   for (const [id, el] of els) if (!live.has(id)) { el.remove(); els.delete(id); }
   if (map) { $('root').textContent = state.title; place($('root'), pos.get('root')); drawLinks(); }
@@ -331,8 +368,32 @@ function render({ from, fixed } = {}) {
   $('empty').hidden = talkOn() || !!(state.groups.length || state.pending.length);
   $('root').hidden = !$('empty').hidden;
   $('undo').disabled = !history.length;
-  renderDock(); renderTalk();
+  renderLevel(); renderDock(); renderTalk();
 }
+// 들어간 자리까지의 길. 전체, 그룹, 상위의 글들, 지금 글의 차례다.
+function trailTo({ g, i }) {
+  const ups = [];
+  for (let up = i; up; up = parentOf(g.items, atOf(g.items, up.id))) ups.unshift({ id: up.id, name: up.text });
+  return [{ id: null, name: '전체' }, { id: g.id, name: g.name }, ...ups];
+}
+function renderLevel() {
+  const at = levelAt(), way = $('crumbs'), bare = !!at && !shown.length;
+  way.hidden = !at; $('bare').hidden = !bare;
+  inp.placeholder = at ? `「${short(at.i ? at.i.text : at.g.name)}」 안에 적고 Enter` : '생각나는 대로 적고 Enter';
+  if (!at) return;
+  const trail = trailTo(at), last = trail.length - 1;
+  // 길면 가운데를 줄이고 앞뒤 둘씩은 남긴다.
+  const skipped = trail.length > 5 ? trail.slice(2, last - 1) : [];
+  way.replaceChildren(...trail.filter(step => !skipped.includes(step)).flatMap((step, n) => {
+    const el = button('', step.name, () => enter(step.id)); el.title = step.name;
+    if (step === trail[last]) el.setAttribute('aria-current', 'page');
+    const gap = make('span', '', n === 2 && skipped.length ? '› … ›' : '›');
+    if (n === 2 && skipped.length) gap.title = skipped.map(o => o.name).join(' › ');
+    return n ? [gap, el] : [el];
+  }));
+  if (bare) $('bare').lastChild.textContent = talkOn() ? '「바로 적기」로 바꾸면 여기에 첫 하위 글을 적을 수 있습니다.' : '아래에 적으면 여기의 첫 하위 글이 됩니다. AI를 부르지 않습니다.';
+}
+function enter(id) { entered = id; render(); fit(); }
 const paths = new Map();
 function drawLinks() {
   const live = new Set();
@@ -380,7 +441,7 @@ function applyView(ease) {
 }
 const zoneOf = g => (isMap() ? zones : pos).get(g.id);
 function bounds() {
-  const z = state.groups.map(zoneOf); if (isMap()) z.push(pos.get('root'));
+  const z = isMap() ? [...state.groups.map(zoneOf), pos.get('root')] : shown.filter(b => b.card || !b.i).map(b => pos.get(b.id));
   if (!z.length) return null;
   const x = Math.min(...z.map(r => r.x)), y = Math.min(...z.map(r => r.y));
   return { x, y, w: Math.max(...z.map(r => r.x + r.w)) - x, h: Math.max(...z.map(r => r.y + r.h)) - y };
@@ -390,7 +451,7 @@ function fit(ease = true) {
   const b = bounds(), left = leftPad(), bw = board.clientWidth - left, bh = board.clientHeight - dockTop();
   if (!b) { view = { x: left + bw / 2, y: bh / 2, k: 1 }; return applyView(ease); }
   const k = Math.max(.35, Math.min(1.1, (bw - 72) / b.w, (bh - 56) / b.h));
-  view = { k, x: left + (bw - b.w * k) / 2 - b.x * k, y: (isMap() ? (bh - b.h * k) / 2 : Math.max(28, (bh - b.h * k) / 2)) - b.y * k };
+  view = { k, x: left + (bw - b.w * k) / 2 - b.x * k, y: (isMap() ? (bh - b.h * k) / 2 : Math.max(levelAt() ? 64 : 28, (bh - b.h * k) / 2)) - b.y * k };
   applyView(ease);
 }
 function fitIfHidden() {
@@ -408,7 +469,14 @@ function toWorld(cx, cy) { const r = board.getBoundingClientRect(); return { x: 
 function add(text) {
   const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   if (!lines.length) return;
-  save(); failed = null;
+  const at = levelAt();
+  save();
+  // 들어간 단계에서는 놓을 곳을 사람이 정했으므로 AI를 부르지 않는다.
+  if (at) {
+    for (const l of lines) plant([{ ...newItem(l), pinned: true }], { g: at.g, id: at.i && at.i.id, how: 'in' });
+    render(); return fitIfHidden();
+  }
+  failed = null;
   for (const l of lines) state.pending.push(newItem(l));
   render(); schedule();
 }
@@ -556,11 +624,12 @@ function hideLink(id) { const p = paths.get(id); if (p) p.classList.add('off'); 
 function aimDrop(e, w) {
   const item = drag.type === 'item', under = document.elementFromPoint(e.clientX, e.clientY);
   drag.back = item && !!(under && under.closest('.dock')); drag.out = !(under && under.closest('.board,.dock'));
-  const g = !drag.back && !drag.out && state.groups.find(o => (item || o !== drag.g) && inside(zoneOf(o), w, isMap() ? 0 : 6));
-  drag.to = g ? spotIn(g, w) : null;
+  const off = drag.back || drag.out, at = levelAt();
+  const g = !off && !at && state.groups.find(o => (item || o !== drag.g) && inside(zoneOf(o), w, isMap() ? 0 : 6));
+  drag.to = off ? null : at ? spotAmong(w) : g ? spotIn(g, w) : null;
   showSpot(drag.to);
   $('dock').classList.toggle('over', drag.back);
-  ghost.hidden = !item || !!drag.to || drag.back || drag.out;
+  ghost.hidden = !item || !!drag.to || off || !!at;
   if (!ghost.hidden) { place(ghost, { x: w.x - drag.dx - 8, y: w.y - drag.dy - HEAD, w: W }); ghost.style.height = '132px'; }
 }
 // 놓을 자리 { g, id, how }. how가 in이면 id의 마지막 하위, before와 after면 id의 앞과 뒤다. id가 없으면 그룹의 맨 끝이다.
@@ -575,18 +644,32 @@ function spotIn(g, w) {
     if (drag.type === 'group') return null;
   }
   if (!boxes.length) return { g, how: 'in' };
-  const away = ({ id }) => { const r = pos.get(id); return Math.hypot(Math.max(r.x - w.x, 0, w.x - r.x - r.w), Math.max(r.y - w.y, 0, w.y - r.y - r.h)); };
-  const { id } = boxes.reduce((a, b) => away(b) < away(a) ? b : a), r = pos.get(id);
+  const { id } = nearest(boxes, w), r = pos.get(id);
   return { g, id, how: w.y < r.y + r.h / 2 ? 'before' : 'after' };
+}
+function nearest(boxes, w) {
+  const away = ({ id }) => { const r = pos.get(id); return Math.hypot(Math.max(r.x - w.x, 0, w.x - r.x - r.w), Math.max(r.y - w.y, 0, w.y - r.y - r.h)); };
+  return boxes.reduce((a, b) => away(b) < away(a) ? b : a);
+}
+// 들어간 단계에서는 포스트잇 너비의 가운데 절반이 하위로 들어가는 자리고, 나머지는 옆에 놓는 자리다.
+function spotAmong(w) {
+  const cards = shown.filter(b => b.card && !drag.ids.has(b.id));
+  if (!cards.length) return null;
+  const { id, g } = nearest(cards, w), r = pos.get(id), side = w.x - r.x - r.w / 2;
+  if (!inside(r, w) || Math.abs(side) > r.w / 4) return { g, id, how: side < 0 ? 'before' : 'after' };
+  // 적힌 줄을 제 포스트잇 위에 놓은 것은 옮긴 것이 아니다.
+  const { items } = g, up = parentOf(items, atOf(items, drag.el.dataset.i));
+  return up && up.id === id ? null : { g, id, how: 'in' };
 }
 const whereOf = ({ g, id, how }) => id ? `「${short(findNote(id).text)}」의 ${{ in: '하위로', before: '앞으로', after: '뒤로' }[how]}` : `「${short(g.name)}」 그룹의 끝으로`;
 function showSpot(to) {
-  const target = to && (to.id || to.g.id), into = !!to && to.how === 'in', r = to && pos.get(target);
-  for (const [id, el] of els) { el.classList.toggle('over', !!to && id === to.g.id); el.classList.toggle('into', into && isMap() && id === target); }
-  mark.hidden = !to || into; tip.hidden = !into || !isMap();
+  const target = to && (to.id || to.g.id), into = !!to && to.how === 'in', r = to && pos.get(target), among = !!levelAt(), deep = isMap() || among;
+  for (const [id, el] of els) { el.classList.toggle('over', !!to && id === to.g.id); el.classList.toggle('into', into && deep && id === target); }
+  mark.hidden = !to || into; tip.hidden = !into || !deep;
   if (!mark.hidden) {
     const y = to.how === 'before' ? r.y - (isMap() ? 5 : 2) : r.y + r.h + (isMap() ? 2 : 0);
-    mark.className = 'mark c' + to.g.color; place(mark, { x: r.x, y, w: r.w }); mark.style.zIndex = 9998;
+    mark.className = 'mark c' + to.g.color; mark.style.zIndex = 9998; mark.style.height = among ? r.h + 'px' : '';
+    place(mark, among ? { x: to.how === 'before' ? r.x - GAP / 2 - 1 : r.x + r.w + GAP / 2 - 2, y: r.y, w: 3 } : { x: r.x, y, w: r.w });
   }
   if (!tip.hidden) { tip.textContent = whereOf(to); tip.style.transform = `translate(${r.x}px,${r.y - 34}px)`; }
 }
@@ -606,7 +689,8 @@ function endDrag(e, cancel) {
     d.g.x += (e.clientX - d.sx) / view.k; d.g.y += (e.clientY - d.sy) / view.k; return render({ fixed: d.g });
   }
   const { i } = d.el.dataset;
-  if (d.to) return moveItem(i, d.to, isMap() && d.to.how === 'in');
+  if (d.to) return moveItem(i, d.to, d.to.how === 'in' && (isMap() || !!d.to.id));
+  if (!d.back && levelAt()) return render();
   save();
   const branch = cut(d.g.items, i); let fixed = null, loosened = '';
   if (d.back) loosened = sendBack(branch);
@@ -709,7 +793,7 @@ board.addEventListener('click', e => {
   const del = e.target.closest('.del'), act = e.target.closest('.g-act');
   if (e.target.closest('.ai')) toSource(e.target.closest('.item').dataset.i);
   const more = e.target.closest('.more');
-  if (more) { const { i, g } = more.parentElement.dataset; toggleFold(boxOf(i || g)); }
+  if (more) { const { i, g } = more.parentElement.dataset; if (isMap()) toggleFold(boxOf(i || g)); else enter(i || g); }
   if (del) removeItem(del.parentElement.dataset.i);
   if (act) {
     save(); const g = state.groups.find(o => o.id === act.parentElement.dataset.g);
@@ -736,7 +820,11 @@ const isOuter = (key, g) => key === (isMap() && g.side < 0 ? 'ArrowLeft' : 'Arro
 function walk(box, key) {
   const { id, g, i, kids, more } = box, line = shown.filter(b => !isMap() || b.g.side === g.side), at = line.indexOf(box);
   if (key === 'ArrowUp' || key === 'ArrowDown') { const next = line[at + (key === 'ArrowUp' ? -1 : 1)]; if (next) focusBox(next.id); return; }
-  if (!isMap()) return;
+  if (!isMap()) {
+    const at = levelAt();
+    if (isOuter(key, g)) { enter(id); if (shown.length) focusBox(shown[0].id); else $('crumbs').lastChild.focus(); } else if (at) { enter(trailTo(at).at(-2).id); focusBox(at.i ? at.i.id : at.g.id); }
+    return;
+  }
   if (isOuter(key, g)) { if (more) toggleFold(box); else if (kids) focusBox(line[at + 1].id); return; }
   if (kids && !more) return toggleFold(box);
   if (i) focusBox((parentOf(g.items, atOf(g.items, id)) || g).id);
@@ -752,8 +840,9 @@ function nudge({ g, i }, key) {
     : isOuter(key, g) ? before && { id: before.id, how: 'in' }
     : up && { id: up.id, how: 'after' };
   if (!to) return;
-  if (to.how === 'in') before.folded = false;  // 옮긴 글이 접힌 가지 안으로 사라지지 않게 한다
-  moveItem(i.id, { g, ...to }, true); showBox(i.id);
+  if (isMap() && to.how === 'in') before.folded = false;  // 옮긴 글이 접힌 가지 안으로 사라지지 않게 한다
+  moveItem(i.id, { g, ...to }, true);
+  if (boxOf(i.id)) showBox(i.id); else $('crumbs').lastChild.focus();  // 들어간 단계 밖으로 나갔다
 }
 
 /* ---------- 입력과 막대 ---------- */
@@ -1082,10 +1171,11 @@ function showBox(id) {
   const p = pos.get(id), x = p.x * view.k + view.x, y = p.y * view.k + view.y;
   if (x < leftPad() || y < 0 || x + p.w * view.k > board.clientWidth || y + p.h * view.k > board.clientHeight) fit();
 }
-// 접힌 가지 안의 글이면 그 글까지의 상위만 편다.
+// 접힌 가지 안의 글이면 그 글까지의 상위만 펴고, 포스트잇이면 그 글이 보이는 단계로 옮긴다.
 function reveal(id) {
-  if (!isMap() || boxOf(id)) return;
+  if (boxOf(id)) return;
   const g = groupOf(id);
+  if (!isMap()) { const up = parentOf(g.items, atOf(g.items, id)); return enter(up ? up.id : null); }
   g.folded = false;
   for (let up = parentOf(g.items, atOf(g.items, id)); up; up = parentOf(g.items, atOf(g.items, up.id))) up.folded = false;
   render();
@@ -1259,7 +1349,7 @@ function show(id, { topic, earlier, modified, path }) {
   clearTimeout(timer); clearTimeout(draftTimer);
   stopSearch(); picked.clear();
   failed = null; owed = hintsOpen = pastOpen = clash = rescued = false; history = [];
-  cur = id; fromFile(topic); talk.earlier = earlier; lastSaved = JSON.stringify({ ...toFile(), draft: '' }); lastTyped = ans.value; showSaved(true);
+  cur = id; entered = null; fromFile(topic); talk.earlier = earlier; lastSaved = JSON.stringify({ ...toFile(), draft: '' }); lastTyped = ans.value; showSaved(true);
   $('folderNow').textContent = path; inp.disabled = ans.disabled = false;
   state.pending.forEach(i => tried.add(i.id));
   if (talk.status === 'ask' && talk.turns.length) { const day = dayOf(modified); talk.resumed = `${day === '오늘' ? day : `${day}에`} 멈춘 질문에서 이어집니다.`; }

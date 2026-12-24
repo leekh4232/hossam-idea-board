@@ -29,6 +29,8 @@
 
   <section class="board" id="board" aria-label="보드">
     <div class="world" id="world"><svg class="links" id="links" aria-hidden="true"></svg><div class="root" id="root"></div></div>
+    <nav class="crumbs" id="crumbs" aria-label="지나온 길" hidden></nav>
+    <div class="empty" id="bare" hidden><h2>아직 하위 글이 없습니다</h2><p></p></div>
     <div class="empty" id="empty" hidden><h2>생각나는 대로 적어 보세요</h2><p>단어든 문장이든 질문이든 한 줄씩 Enter로 넣으면, AI가 비슷한 것끼리 포스트잇에 묶어 줍니다.</p></div>
     <div class="zoom"><button id="zOut" aria-label="축소"><svg class="ic" viewBox="0 0 20 20"><path d="M5 10h10"/></svg></button><button class="pct" id="zPct" title="화면에 맞추기">100%</button><button id="zIn" aria-label="확대"><svg class="ic" viewBox="0 0 20 20"><path d="M5 10h10M10 5v10"/></svg></button></div>
   </section>

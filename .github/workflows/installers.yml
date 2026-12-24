@@ -20,12 +20,15 @@ jobs:
         include:
           - name: macos
             runner: macos-latest
-            made: dmg/*.dmg
-            file: hossam-idea-board-macos-arm64.dmg
+            pack: |
+              mv dmg/*.dmg "$OUT/hossam-idea-board-macos-arm64.dmg"
+              mv macos/*.app.tar.gz "$OUT/hossam-idea-board-macos-arm64.app.tar.gz"
+              mv macos/*.app.tar.gz.sig "$OUT/hossam-idea-board-macos-arm64.app.tar.gz.sig"
           - name: windows
             runner: windows-latest
-            made: nsis/*-setup.exe
-            file: hossam-idea-board-windows-x64-setup.exe
+            pack: |
+              mv nsis/*-setup.exe "$OUT/hossam-idea-board-windows-x64-setup.exe"
+              mv nsis/*-setup.exe.sig "$OUT/hossam-idea-board-windows-x64-setup.exe.sig"
     defaults:
       run:
         shell: bash
@@ -36,6 +39,16 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: lts/*
+      # 키 없이 만든 앱은 다음 버전으로 스스로 갱신하지 못하므로, 시험과 빌드를 하기 전에 멈춘다.
+      - name: 업데이트 서명 키가 있는지 보기
+        env:
+          HAS_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          HAS_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD != '' }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [ -n "$(node -p "require('./src-tauri/tauri.conf.json').plugins.updater.pubkey")" ] || fail "src-tauri/tauri.conf.json의 plugins.updater.pubkey에 업데이트 공개 키가 없음"
+          [ "$HAS_KEY" = true ] || fail "GitHub Actions 비밀값 TAURI_SIGNING_PRIVATE_KEY가 없음"
+          [ "$HAS_PASSWORD" = true ] || fail "GitHub Actions 비밀값 TAURI_SIGNING_PRIVATE_KEY_PASSWORD가 없음"
       - name: 태그와 앱의 버전 견주기
         if: github.ref_type == 'tag'
         run: |
@@ -57,13 +70,21 @@ jobs:
       # 러너에 들어 있는 Rust를 쓴다. --locked는 Cargo.lock에 적힌 버전만 쓰게 한다.
       - name: 자동 시험
         run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml
-      - run: npm run build -- -- --locked
+      # 업데이트용 파일과 서명은 여기에서만 만든다. 키가 없는 컴퓨터에서도 npm run build는 되어야 한다.
+      - run: npm run build -- --config src-tauri/tauri.release.conf.json -- --locked
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - name: 버전 없는 이름으로 바꾸기
-        run: mv src-tauri/target/release/bundle/${{ matrix.made }} "${{ matrix.file }}"
+        run: |
+          OUT="$PWD/files"
+          mkdir "$OUT"
+          cd src-tauri/target/release/bundle
+          ${{ matrix.pack }}
       - uses: actions/upload-artifact@v7
         with:
           name: hossam-idea-board-${{ matrix.name }}
-          path: ${{ matrix.file }}
+          path: files/
           if-no-files-found: error
           retention-days: 14
 
@@ -82,11 +103,16 @@ jobs:
         with:
           path: files
           merge-multiple: true
+      - name: 버전 정보 만들기
+        run: node tools/release/latest.mjs files "${GITHUB_REF_NAME#v}"
+      # gh는 파일을 모두 올린 뒤에 릴리스를 공개하므로, 한쪽만 든 latest.json이 보이는 때가 없다.
       - run: >
           gh release create "$GITHUB_REF_NAME" --verify-tag
           --title "Hossam Idea Board ${GITHUB_REF_NAME#v}"
           --notes-file .github/release-notes.md
           files/hossam-idea-board-macos-arm64.dmg
           files/hossam-idea-board-windows-x64-setup.exe
+          files/hossam-idea-board-macos-arm64.app.tar.gz
+          files/latest.json
         env:
           GH_TOKEN: ${{ github.token }}

@@ -19,6 +19,7 @@ mod readable;
 mod slidev;
 mod source;
 mod store;
+mod update;
 mod usage;
 mod workspace;
 
@@ -41,12 +42,14 @@ fn main() {
     let builder = builder.menu(mac_menu);
     builder
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(export::Picked::default())
         .manage(source::Fresh::default())
         .manage(source::Bundle::default())
         .manage(feedback::Feedback::default())
         .manage(deck::Planned::default())
         .manage(workspace::Chosen::default())
+        .manage(update::Found::default())
         .invoke_handler(tauri::generate_handler![
             store::move_old_board,
             workspace::list_topics,
@@ -124,6 +127,10 @@ fn main() {
             source::allow_sources,
             source::related_pieces,
             usage::read_usage,
+            update::check_update,
+            update::download_update,
+            update::install_update,
+            update::open_update_page,
         ])
         .build(tauri::generate_context!())
         .expect("앱을 시작하지 못함")

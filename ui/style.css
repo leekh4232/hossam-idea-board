@@ -391,14 +391,19 @@ button:disabled{cursor:default;opacity:.5}
 /* .app의 아래에 따로 자리를 잡아, 줄이 늘어도 대화 칸과 보드의 단추를 가리지 않는다. */
 .status{position:relative;z-index:45;flex:none;display:flex;align-items:flex-start;gap:12px;padding:3px 12px;background:var(--chrome);color:var(--chrome-sub);border-top:1px solid var(--chrome-line);font-family:var(--f-ui);font-size:12px;line-height:18px}
 .status :focus-visible{outline:2px solid var(--accent);outline-offset:-1px}
-#aiNow{flex:none;display:flex;align-items:center;gap:4px;height:24px;padding:0 6px;border:0;border-radius:6px;background:transparent;color:var(--chrome-ink);font-weight:600}
-#aiNow:hover,#aiNow[aria-expanded=true]{background:var(--chrome-2)}
+#aiNow,#updateNow{flex:none;height:24px;padding:0 6px;border:0;border-radius:6px;background:transparent;color:var(--chrome-ink);font-weight:600}
+#aiNow{display:flex;align-items:center;gap:4px}
+#updateNow{margin-left:auto;text-decoration:underline;text-underline-offset:3px}
+:is(#aiNow,#updateNow):is(:hover,[aria-expanded=true]){background:var(--chrome-2)}
 #aiNow .ic{width:14px;height:14px}
 #usage{display:flex;flex-wrap:wrap;gap:0 14px;min-width:0;margin:0;padding:3px 0;font-variant-numeric:tabular-nums}
 #pop-ai{top:auto;right:auto;bottom:calc(100% + 6px);left:8px;width:240px;max-height:none;padding:8px 16px}
+#pop-update{top:auto;right:8px;bottom:calc(100% + 6px);max-height:min(480px,calc(100vh - 100px))}
+#pop-update .notes{white-space:pre-line;color:var(--chrome-ink);user-select:text;-webkit-user-select:text}
+#pop-update .row{margin-top:14px}
 #pop-ai small{display:block;font-size:12px;line-height:18px}
 #pop-ai [aria-checked=true] b::after{content:" (사용 중)";font-weight:400}
-[data-skin=mono] :is(#aiNow,#pop-ai .file){border-radius:0}
+[data-skin=mono] :is(#aiNow,#updateNow,#pop-ai .file){border-radius:0}
 
 /* ---------- 작업 폴더 고르기 ---------- */
 .gate h3{margin:20px 0 6px;font-size:15px;line-height:22px}

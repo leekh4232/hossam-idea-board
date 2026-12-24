@@ -1,10 +1,14 @@
 'use strict';
 const callApp = window.__TAURI__.core.invoke;
-// AI를 부른 명령이 끝나면 상태표시줄(usage.js)이 사용량을 다시 본다.
+// AI를 부른 명령이 끝나면 상태표시줄(usage.js)이 사용량을 다시 본다. 기다리는 동안에는 업데이트(update.js)가 앱을 다시 시작하지 않는다.
 const CALLS_AI = new Set(['ask_ai', 'ask_talk', 'make_draft', 'continue_deck', 'run_digest', 'imagine', 'remember']);
+let aiCalls = 0;  // 답을 기다리는 AI 호출의 개수
 function invoke(name, args) {
   const answer = callApp(name, args);
-  if (CALLS_AI.has(name)) answer.then(usageMayChange, usageMayChange);
+  if (CALLS_AI.has(name)) {
+    const done = () => { aiCalls--; usageMayChange(); };
+    aiCalls++; answer.then(done, done);
+  }
   return answer;
 }
 const $ = id => document.getElementById(id);
@@ -616,7 +620,7 @@ addEventListener('keydown', e => {
   e.preventDefault(); e.stopPropagation(); document.execCommand(e.shiftKey ? 'redo' : 'undo');
 }, true);
 addEventListener('keydown', e => {
-  if ($('feedback').open || $('gate').open || inSheet(e)) return;
+  if (app.inert || $('feedback').open || $('gate').open || inSheet(e)) return;
   if (isUndo(e)) { e.preventDefault(); return undo(); }
   if (e.key === 'Escape') { if (drag) endDrag(e, true); closePops(); }
   if (!isTyping(e.target) && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.length === 1 && e.key !== ' ') focusInput();

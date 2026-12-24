@@ -59,11 +59,12 @@ async function makeDraft({ passages, undecided, groups, board }) {
 }
 // 앞의 저장이 끝난 뒤 저장한다. 고치는 동안에는 입력이 멈추면 저장한다.
 let draftSaving = Promise.resolve(), waiting = null;
+const lostDrafts = new Map();  // 저장하지 못한 편집본 -> 주제의 번호
 function keepDraft(topic, draft) {
   draftSaving = draftSaving.then(() => invoke('save_draft', { topic, draft })).then(({ seen, aside }) => {
-    draft.seen = seen;
+    draft.seen = seen; lostDrafts.delete(draft);
     if (aside) say(`앱 밖에서 고친 편집본을 「idea-board/drafts/${aside}」로 남기고, 화면의 글을 저장했습니다`, 15000);
-  }).catch(e => say(`편집본을 저장하지 못했습니다. ${e}`, 15000));
+  }).catch(e => { lostDrafts.set(draft, topic); say(`편집본을 저장하지 못했습니다. ${e}`, 15000); });
   return draftSaving;
 }
 function keepSoon(draft) {
@@ -75,12 +76,17 @@ function keepNow() {
   const { topic, draft, timer } = waiting;
   clearTimeout(timer); waiting = null; keepDraft(topic, draft);
 }
+// 기다리던 것과 저장하지 못한 것까지 저장한다. 하나라도 저장하지 못했으면 false다.
+async function keepDrafts() {
+  keepNow(); lostDrafts.forEach((topic, draft) => keepDraft(topic, draft));
+  await draftSaving; return !lostDrafts.size;
+}
 async function removeDraft(draft) {
   const topic = cur;
   keepNow(); await draftSaving;
   const done = await work('편집본을 지우는 중', false, async () => { await invoke('delete_draft', { topic, id: draft.id }); return true; });
   if (!done) return;
-  drafts = drafts.filter(d => d !== draft); renderSheet(); say('편집본을 지웠습니다. 보드와 자료, 다른 편집본은 그대로입니다');
+  lostDrafts.delete(draft); drafts = drafts.filter(d => d !== draft); renderSheet(); say('편집본을 지웠습니다. 보드와 자료, 다른 편집본은 그대로입니다');
 }
 
 /* ---------- 마크다운 짜기 ---------- */

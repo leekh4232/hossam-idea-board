@@ -78,6 +78,9 @@
     <p id="folderNow"></p>
     <p>idea-board 폴더의 「보드.md」와 「대화.md」로 앱 없이도 읽을 수 있습니다. 거기에서 고친 것은 앱에 반영되지 않습니다. 동기화하는 폴더이면 다 받은 뒤에 열고, 두 컴퓨터에서 한꺼번에 고치지 마세요.</p>
     <button class="small" id="saveOld">앞 버전 형식으로도 저장</button>
+    <h3>업데이트</h3>
+    <p>앱을 켤 때 GitHub에 새 버전이 있는지만 확인합니다. 누르기 전에는 내려받거나 설치하지 않습니다.</p>
+    <button class="small" id="updateCheck">업데이트 확인</button>
     <h3>이 앱에 불편한 점이 있을 때</h3>
     <button class="small" id="feedbackOpen">불편한 점 보내기</button>
   </aside>
@@ -99,10 +102,12 @@
 <footer class="status" id="status" data-skin="studio" aria-label="상태표시줄">
   <button id="aiNow" data-pop="ai" aria-expanded="false" aria-haspopup="menu" title="사용할 AI 바꾸기"><span id="aiName"></span><svg class="ic" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 12.500 10 7.500l5 5"/></svg></button>
   <p id="usage"></p>
+  <button id="updateNow" data-pop="update" aria-expanded="false" hidden></button>
   <div class="pop" id="pop-ai" hidden role="menu" aria-label="사용할 AI">
     <button class="file" role="menuitemradio" data-ai="Claude Code"><span><b>Claude Code</b><small class="has-claude"></small></span></button>
     <button class="file" role="menuitemradio" data-ai="Codex"><span><b>Codex</b><small class="has-codex"></small></span></button>
   </div>
+  <div class="pop" id="pop-update" hidden role="region" aria-label="업데이트"></div>
 </footer>
 
 <script src="app.js"></script>
@@ -114,5 +119,6 @@
 <script src="feedback.js"></script>
 <script src="usage.js"></script>
 <script src="workspace.js"></script>
+<script src="update.js"></script>
 </body>
 </html>

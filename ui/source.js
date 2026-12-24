@@ -146,16 +146,24 @@ const pastes = new Map();
 const newPaste = () => ({ id: `paste-${uid('')}`, title: '', text: '', source: '' });
 const filledPastes = chat => pastesOf(chat).filter(p => p.text.trim());
 let pasteSaving = Promise.resolve();
-const pasteTimers = new Map();
+const pasteTimers = new Map();  // 글의 번호 -> { timer, run }
+const lostPastes = new Map();   // 저장하지 못한 글의 번호 -> run
 // 잠깐 멈추면 저장한다. now이면 바로 저장하고, data가 null이면 지운다.
 function savePaste(entry, chat, now = false, data = { ...entry, chat }) {
   const topic = cur, { id } = entry;
-  clearTimeout(pasteTimers.get(id));
+  clearTimeout(pasteTimers.get(id)?.timer);
   const run = () => {
     pasteTimers.delete(id);
-    pasteSaving = pasteSaving.then(() => invoke('save_typing', { topic, id, data })).catch(e => say(`붙여 넣은 글을 저장하지 못했습니다. 앱을 끄면 사라질 수 있습니다. ${e}`, 10000));
+    pasteSaving = pasteSaving.then(() => invoke('save_typing', { topic, id, data })).then(() => { lostPastes.delete(id); }, e => { lostPastes.set(id, run); say(`붙여 넣은 글을 저장하지 못했습니다. 앱을 끄면 사라질 수 있습니다. ${e}`, 10000); });
   };
-  if (now) run(); else pasteTimers.set(id, setTimeout(run, 500));
+  if (now) run(); else pasteTimers.set(id, { timer: setTimeout(run, 500), run });
+}
+// 기다리던 것과 저장하지 못한 것까지 저장한다. 하나라도 저장하지 못했으면 false다.
+async function keepPastes() {
+  pasteTimers.forEach(({ timer, run }) => { clearTimeout(timer); run(); });
+  await pasteSaving;  // 새로 적은 것이 먼저 저장되어야, 앞에 실패한 옛 글이 그것을 덮지 않는다
+  lostPastes.forEach(run => run());
+  await pasteSaving; return !lostPastes.size;
 }
 // 화면에 적던 글이 있으면 그것이 더 새것이다. 이미 자료가 된 글은 지운다.
 async function loadPastes(topic) {

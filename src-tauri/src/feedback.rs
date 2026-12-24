@@ -519,13 +519,12 @@ fn system() -> String {
     format!("macOS {version}").trim_end().into()
 }
 
-/// 저장하지 못해도 글은 화면에 남아 있으므로 보내기를 막지 않는다.
-fn keep_draft(app: &AppHandle, draft: &Draft) {
-    let Ok(path) = store::data_file(app, DRAFT) else { return };
+fn keep_draft(app: &AppHandle, draft: &Draft) -> Result<(), String> {
+    let path = store::data_file(app, DRAFT)?;
     if draft.title.trim().is_empty() && draft.body.trim().is_empty() {
-        let _ = std::fs::remove_file(path);
+        store::remove_kept(&path)
     } else {
-        let _ = store::save(&path, draft);
+        store::save(&path, draft)
     }
 }
 
@@ -537,11 +536,9 @@ pub fn open_feedback(app: AppHandle) -> Opened {
 
 /// 보내는 동안의 글은 보내기가 직접 적는다. 늦게 온 저장이 그 표시를 지우지 않게 한다.
 #[tauri::command(async)]
-pub fn save_feedback(app: AppHandle, state: State<Feedback>, draft: Draft) {
+pub fn save_feedback(app: AppHandle, state: State<Feedback>, draft: Draft) -> Result<(), String> {
     let job = state.job.lock().unwrap();
-    if job.is_none() {
-        keep_draft(&app, &draft);
-    }
+    if job.is_none() { keep_draft(&app, &draft) } else { Ok(()) }
 }
 
 #[tauri::command(async)]
@@ -573,7 +570,11 @@ pub async fn send_feedback(app: AppHandle, draft: Draft, progress: Channel<Progr
             };
             let _ = progress.send(Progress { code });
         };
-        send(&Github, &state.account, &running, &draft, &about(&handle), &|draft| keep_draft(&handle, draft), &report)
+        // 저장하지 못해도 글은 화면에 남아 있으므로 보내기를 막지 않는다.
+        let keep = |draft: &Draft| {
+            let _ = keep_draft(&handle, draft);
+        };
+        send(&Github, &state.account, &running, &draft, &about(&handle), &keep, &report)
     })
     .await;
     let state = app.state::<Feedback>();
@@ -621,10 +622,15 @@ pub fn open_feedback_page(state: State<Feedback>, page: Page) -> Result<(), Stri
         Page::Issues => ISSUES_PAGE.into(),
         Page::Revoke => REVOKE_PAGE.into(),
     };
+    browse(&address)
+}
+
+/// 기본 브라우저로 연다. 주소는 앱이 정한 것만 넘긴다.
+pub fn browse(address: &str) -> Result<(), String> {
     #[cfg(windows)]
-    let opened = Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", &address]).spawn().is_ok();
+    let opened = Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", address]).spawn().is_ok();
     #[cfg(not(windows))]
-    let opened = Command::new("/usr/bin/open").arg(&address).status().is_ok_and(|status| status.success());
+    let opened = Command::new("/usr/bin/open").arg(address).status().is_ok_and(|status| status.success());
     if opened { Ok(()) } else { Err(format!("브라우저를 열지 못했습니다. 이 주소를 직접 열어 주세요. {address}")) }
 }
 

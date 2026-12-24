@@ -13,7 +13,7 @@ const fbOpen = page => invoke('open_feedback_page', { page }).catch(e => fbSay(S
 
 function fbKeep() {
   clearTimeout(fbTimer);
-  fbSaved = fbSaved.then(() => invoke('save_feedback', { draft: fbDraft() })).catch(() => {});  // 저장하지 못해도 글은 창에 남는다
+  fbSaved = fbSaved.then(() => invoke('save_feedback', { draft: fbDraft() })).then(() => true, () => false);  // 저장하지 못해도 글은 창에 남는다
   return fbSaved;
 }
 function fbSync() {

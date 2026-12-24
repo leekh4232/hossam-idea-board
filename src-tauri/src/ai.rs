@@ -400,6 +400,11 @@ pub fn stop_all() {
     }
 }
 
+/// 끄려다 끄지 못했을 때, AI를 다시 부를 수 있게 한다.
+pub fn resume() {
+    STOPPED.lock().unwrap().retain(|call| *call != EVERY);
+}
+
 /// 이 앱이나 측정 도구가 AI에 보낸 글이면 true다.
 pub fn is_own_prompt(text: &str) -> bool {
     [GROUPING, TALK, MAKING, CONTINUING, DIGESTING, MERGING, IMAGINING, REMEMBERING].iter().any(|job| {

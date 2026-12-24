@@ -896,9 +896,10 @@ function renderNow() {
     const swap = otherAi(), limit = why.kind === 'limit' && talk.ai === conf.ai, row = make('div', 'row');
     box.append(make('p', 'bad', why.text));
     box.append(make('p', '', '적은 답은 대화에 그대로 있고, 보드도 바뀌지 않았습니다.' + (limit ? ` ${swap}로 바꿔도 지금까지의 대화가 이어집니다.` : '')));
-    const again = button('btn' + (limit || why.kind === 'login' ? '' : ' main'), '다시 보내기', () => { callTalk(); ans.focus(); });
+    const again = button('btn' + (limit || ['login', 'missing'].includes(why.kind) ? '' : ' main'), '다시 보내기', () => { callTalk(); ans.focus(); });
     const change = button('btn' + (limit ? ' main' : ''), `${swap}로 바꿔 보내기`, () => { setAi(swap); callTalk(); ans.focus(); });
-    if (why.kind === 'login') row.append(button('btn main', 'Codex 로그인', () => { openPop('set'); codexLogin(); }));
+    if (why.kind === 'login') row.append(button('btn main', `${talk.ai} 로그인`, () => { openSetup(); loginTo(talk.ai); }));
+    if (why.kind === 'missing') row.append(button('btn main', `${talk.ai} 설치`, openSetup));
     row.append(...(limit ? [change, again] : [again, change]), button('btn', '질문 없이 바로 적기', () => setWay('write'))); box.append(row);
     if ((freshPast().length || talk.sourceFirst) && talk.queue.length && !openTurn()) row.append(button('btn', '미뤄 둔 질문으로 돌아가기', skipNew));
   } else {
@@ -1114,7 +1115,7 @@ $('newBoard').onclick = () => { newTopic(); };
 
 /* ---------- 설정 ---------- */
 function closePops() { document.querySelectorAll('.pop').forEach(p => { p.hidden = true; }); document.querySelectorAll('[data-pop]').forEach(b => b.setAttribute('aria-expanded', 'false')); }
-function openPop(name) { const p = $('pop-' + name), was = !p.hidden; closePops(); if (was) return; if (name === 'boards') { $('boardFind').value = ''; listTopics(); } else if (name === 'set' || name === 'ai') showInstalled(); p.hidden = false; document.querySelector(`[data-pop=${name}]`).setAttribute('aria-expanded', 'true'); }
+function openPop(name) { const p = $('pop-' + name), was = !p.hidden; closePops(); if (was) return; if (name === 'boards') { $('boardFind').value = ''; listTopics(); } else if (['set', 'ai', 'setup'].includes(name)) showInstalled(); p.hidden = false; document.querySelector(`[data-pop=${name}]`).setAttribute('aria-expanded', 'true'); }
 document.querySelectorAll('[data-pop]').forEach(b => { b.onclick = () => openPop(b.dataset.pop); });
 // 바깥을 누르면 위에 뜬 것부터 하나씩 닫는다. 펼침 창은 어디를 눌러도, 자료 화면은 빈 곳을 눌렀을 때만 닫는다.
 // 자료 화면은 옆에 두고 보드의 글을 옮기거나 답을 적기도 하고, 읽는 중에는 결과를 보여 줄 자리다. 고르거나 적던 것은 다시 열면 그대로 있다.
@@ -1149,21 +1150,18 @@ $('skins').append(...SKINS.map(([id, label]) => {
   b.innerHTML = '<i><u class="c1"></u><u class="c3"></u><u class="c4"></u></i><span></span>'; b.lastChild.textContent = label;
   return b;
 }));
-async function showInstalled() {
-  const has = await invoke('installed_ais');
-  showCodex(has);
-  for (const ai of ['claude', 'codex']) document.querySelectorAll('.has-' + ai).forEach(el => { el.textContent = has[ai] ? '이 컴퓨터에 설치됨' : '이 컴퓨터에서 찾지 못함'; });
-}
 // 앱에서 쓰는 Codex의 로그인은 터미널의 Codex와 따로다. 전역 지침이 함께 전송되지 않게 홈을 나눴기 때문이다.
 let signingIn = 0;  // 로그인을 기다리는 호출의 번호
-function showCodex({ codex, codex_login: ok }) {
-  $('codexLogin').hidden = !codex;
-  $('codexState').textContent = signingIn ? '브라우저에서 로그인을 마치면 이어집니다. 10분까지 기다립니다.' : ok ? '이 앱에서 쓸 Codex에 로그인되어 있습니다.' : 'Codex를 쓰려면 이 앱에서 한 번 더 로그인해야 합니다. 터미널에서 쓰는 Codex의 로그인은 읽거나 바꾸지 않습니다.';
+const SIGNING_IN = '브라우저에서 로그인을 마치면 이어집니다. 10분까지 기다립니다.';
+function showCodex() {
+  const { version, login: ok } = ais.codex;
+  $('codexLogin').hidden = !version;
+  $('codexState').textContent = signingIn ? SIGNING_IN : ok ? '이 앱에서 쓸 Codex에 로그인되어 있습니다.' : 'Codex를 쓰려면 이 앱에서 한 번 더 로그인해야 합니다. 터미널에서 쓰는 Codex의 로그인은 읽거나 바꾸지 않습니다.';
   $('codexIn').hidden = !!signingIn || ok; $('codexStop').hidden = !signingIn; $('codexOut').hidden = !!signingIn || !ok;
 }
 async function codexLogin() {
   if (signingIn) return;
-  signingIn = nextCall(); showCodex({ codex: true });
+  signingIn = nextCall(); drawSetup();
   let why = '';
   try { await invoke('codex_login', { call: signingIn }); } catch (e) { why = String(e); }
   signingIn = 0; say(why || '이 앱에서 쓸 Codex에 로그인했습니다', 6000);

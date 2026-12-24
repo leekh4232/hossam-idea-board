@@ -11,7 +11,7 @@ function showAi() {
   usage = { ai: conf.ai, asked: 0, loading: false, due: false, data: null, why: '' };
   $('aiName').textContent = conf.ai;
   document.querySelectorAll('#pop-ai [data-ai]').forEach(b => b.setAttribute('aria-checked', b.dataset.ai === conf.ai));
-  loadUsage();
+  loadUsage(); drawSetup();
 }
 async function loadUsage() {
   const mine = usage;

@@ -16,6 +16,7 @@ mod moving;
 mod past;
 mod read;
 mod readable;
+mod setup;
 mod slidev;
 mod source;
 mod store;
@@ -74,7 +75,10 @@ fn main() {
             moving::save_as_old,
             store::load_settings,
             store::save_settings,
-            ai::installed_ais,
+            setup::installed_ais,
+            setup::install_ai,
+            setup::claude_login,
+            setup::open_ai_page,
             ai::codex_login,
             ai::codex_logout,
             ai::ask_ai,

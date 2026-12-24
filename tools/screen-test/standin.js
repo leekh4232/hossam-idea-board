@@ -173,7 +173,7 @@ const COMMANDS = {
   move_old_board: command({}, () => null),
   load_settings: command({}, function () { return { data: this.get('settings'), kept: null }; }),
   save_settings: command({ settings: Settings }, function ({ settings }) { this.put('settings', settings); }),
-  installed_ais: command({}, () => ({ claude: true, codex: true })),
+  installed_ais: command({}, () => { const ready = { place: '/ai', version: '9.9.9', older_than: null, login: true, plan: null }; return { claude: ready, codex: ready }; }),
   read_usage: command({ ai: AI }, () => ({ at: Date.now(), windows: [{ name: '5시간', used_percent: 25, resets_at: null, state: null }] })),
   list_topics: command({}, function () {
     const topics = [...this.disk.keys()].filter(f => f.startsWith('topics/')).map(f => {

@@ -73,6 +73,7 @@
     <label class="opt"><input type="radio" name="ai" value="Claude Code" checked><span>Claude Code<small class="has-claude"></small></span></label>
     <label class="opt"><input type="radio" name="ai" value="Codex"><span>Codex<small class="has-codex"></small></span></label>
     <div class="codex" id="codexLogin" hidden><p id="codexState"></p><button class="small" id="codexIn">Codex 로그인</button><button class="small" id="codexStop" hidden>그만두기</button><button class="small" id="codexOut" hidden>로그아웃</button></div>
+    <button class="small" id="setupOpen">AI 설치와 로그인</button>
     <p>바로 적은 글과 대화의 답은 고른 AI 회사의 서버로 전송됩니다. 직접 옮긴 글과 직접 지은 이름은 AI가 바꾸지 않습니다.</p>
     <h3>이 대화의 작업 폴더</h3>
     <p id="folderNow"></p>
@@ -102,11 +103,13 @@
 <footer class="status" id="status" data-skin="studio" aria-label="상태표시줄">
   <button id="aiNow" data-pop="ai" aria-expanded="false" aria-haspopup="menu" title="사용할 AI 바꾸기"><span id="aiName"></span><svg class="ic" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 12.500 10 7.500l5 5"/></svg></button>
   <p id="usage"></p>
+  <button id="setupNow" data-pop="setup" aria-expanded="false" hidden></button>
   <button id="updateNow" data-pop="update" aria-expanded="false" hidden></button>
   <div class="pop" id="pop-ai" hidden role="menu" aria-label="사용할 AI">
     <button class="file" role="menuitemradio" data-ai="Claude Code"><span><b>Claude Code</b><small class="has-claude"></small></span></button>
     <button class="file" role="menuitemradio" data-ai="Codex"><span><b>Codex</b><small class="has-codex"></small></span></button>
   </div>
+  <div class="pop" id="pop-setup" hidden role="region" aria-label="AI 설치와 로그인"></div>
   <div class="pop" id="pop-update" hidden role="region" aria-label="업데이트"></div>
 </footer>
 
@@ -117,6 +120,7 @@
 <script src="chat.js"></script>
 <script src="folder.js"></script>
 <script src="feedback.js"></script>
+<script src="setup.js"></script>
 <script src="usage.js"></script>
 <script src="workspace.js"></script>
 <script src="update.js"></script>

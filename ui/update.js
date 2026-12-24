@@ -35,7 +35,7 @@ async function whyNotRestart() {
   const kept = !cur || await stored() && lastTyped === ans.value;
   const others = await Promise.all([keepDrafts(), keepPastes(), !fbRead || fbKeep(), settingsSaving]);
   if (!kept || others.includes(false)) return '저장하지 못한 글이 있어 다시 시작하지 않았습니다. 작업 폴더가 그대로 있는지 확인하고 다시 눌러 주세요.';
-  if (aiCalls || busy || talk.status === 'wait' || signingIn) return 'AI의 답이나 로그인을 기다리는 중이라 다시 시작하지 않았습니다. 끝난 뒤에 다시 눌러 주세요.';
+  if (aiCalls || busy || talk.status === 'wait' || signingIn || installing) return 'AI의 답이나 설치, 로그인을 기다리는 중이라 다시 시작하지 않았습니다. 끝난 뒤에 다시 눌러 주세요.';
   if (working) return '자료에서 하던 일이 끝나지 않아 다시 시작하지 않았습니다. 끝난 뒤에 다시 눌러 주세요.';
   const left = [
     [isDirty(), '자료에서 확인하지 않은 변경'], [inp.value.trim(), '「바로 적기」의 입력 칸에 적던 글'], [talk.memoryDraft, '저장하지 않은 오래된 문답의 기억'],

@@ -113,14 +113,6 @@ pub enum Ai {
     Codex,
 }
 
-#[derive(Serialize)]
-pub struct Installed {
-    claude: bool,
-    codex: bool,
-    /// 앱 전용 로그인이 있으면 true다.
-    codex_login: bool,
-}
-
 #[derive(Serialize, Deserialize)]
 struct ToExisting {
     group_id: String,
@@ -139,13 +131,6 @@ pub struct Answer {
     new_groups: Vec<NewGroup>,
 }
 
-#[tauri::command(async)]
-pub fn installed_ais(app: AppHandle) -> Installed {
-    let dirs = search_dirs(&app);
-    let codex = find_program(&dirs, "codex").is_some();
-    Installed { claude: find_program(&dirs, "claude").is_some(), codex, codex_login: codex && codex_signed_in(&app) }
-}
-
 /// 앱만 쓰는 Codex의 홈. 사용자의 ~/.codex를 쓰면 그 안의 전역 지침(AGENTS.md)이 부를 때마다 함께 전송되고, 끄는 옵션이 없다.
 /// 로그인 정보는 Codex가 이 폴더에 직접 쓴다. 앱은 읽지도 옮기지도 않는다.
 pub fn codex_home(app: &AppHandle) -> Result<PathBuf, String> {
@@ -160,31 +145,48 @@ pub fn codex_home(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(home)
 }
 
-/// 로그인을 다루는 명령을 앱 전용 홈에서 부른다. 출력에는 로그인 주소나 키의 일부가 있을 수 있어 돌려주지도 적지도 않는다.
-fn run_codex_login(app: &AppHandle, args: &[&str], timeout: Duration, call: u64) -> Result<bool, String> {
+/// 모델을 부르지 않는 명령을, 모델을 부를 때와 같은 자리와 환경에서 부른다.
+/// 로그인 명령의 출력에는 로그인 주소나 키의 일부, 이메일이 있을 수 있어 화면에 보이거나 적지 않는다.
+pub fn run_cli(app: &AppHandle, ai: Ai, args: &[&str], timeout: Duration, call: u64) -> Result<Output, String> {
     let dirs = search_dirs(app);
-    let program = find_program(&dirs, "codex").ok_or("이 컴퓨터에서 Codex를 찾지 못했습니다.")?;
-    let home = codex_home(app)?;
+    let program = find_program(&dirs, ai.program()).ok_or_else(|| not_found(ai))?;
     let mut command = Command::new(program);
-    command.current_dir(&home).args(args).env("CODEX_HOME", &home);
-    keep_only_basic_env(&mut command, &dirs);
-    match run(command, String::new(), timeout, call) {
-        Ok(output) => Ok(output.success),
-        Err(RunError::Start(e)) => Err(format!("Codex를 실행하지 못했습니다. {e}")),
-        Err(RunError::Timeout) => Err("Codex가 제때 끝나지 않았습니다. 다시 시도해 주세요.".into()),
-        Err(RunError::Stopped) => Err("로그인을 그만뒀습니다.".into()),
+    command.args(args);
+    match ai {
+        Ai::Claude => {
+            let cache = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+            command.current_dir(empty_dir(&cache).map_err(|e| e.to_string())?);
+        }
+        Ai::Codex => {
+            let home = codex_home(app)?;
+            command.current_dir(&home).env("CODEX_HOME", &home);
+        }
     }
+    keep_only_basic_env(&mut command, &dirs);
+    run(command, String::new(), timeout, call).map_err(|e| match e {
+        RunError::Start(e) => format!("{}를 실행하지 못했습니다. {e}", ai.label()),
+        RunError::Timeout => format!("{}가 제때 끝나지 않았습니다. 다시 시도해 주세요.", ai.label()),
+        RunError::Stopped => "기다리기를 그만뒀습니다.".into(),
+    })
 }
 
-/// 로그인되어 있으면 0으로 끝난다(공식 명령줄 문서). 모델을 부르지 않는다.
-fn codex_signed_in(app: &AppHandle) -> bool {
-    run_codex_login(app, &["login", "status"], Duration::from_secs(10), 0) == Ok(true)
+fn not_found(ai: Ai) -> String {
+    format!("이 컴퓨터에서 {}를 찾지 못했습니다.", ai.label())
+}
+
+/// 로그인되어 있으면 0으로 끝난다(두 회사의 공식 명령줄 문서). 확인하지 못했으면 None이다.
+pub fn signed_in(app: &AppHandle, ai: Ai) -> Option<bool> {
+    let args = match ai {
+        Ai::Claude => ["auth", "status"],
+        Ai::Codex => ["login", "status"],
+    };
+    run_cli(app, ai, &args, Duration::from_secs(10), 0).ok().map(|output| output.success)
 }
 
 /// 사람이 「Codex 로그인」을 눌렀을 때만 부른다. Codex가 브라우저를 열고, 사람이 거기에서 마칠 때까지 기다린다.
 #[tauri::command(async)]
 pub fn codex_login(app: AppHandle, call: u64) -> Result<(), String> {
-    if run_codex_login(&app, &["login"], Duration::from_secs(600), call)? {
+    if run_cli(&app, Ai::Codex, &["login"], Duration::from_secs(600), call)?.success {
         return Ok(());
     }
     Err("로그인하지 못했습니다. 다시 시도해 주세요.".into())
@@ -193,7 +195,7 @@ pub fn codex_login(app: AppHandle, call: u64) -> Result<(), String> {
 /// 앱 전용 로그인만 지운다. 터미널에서 쓰는 Codex의 로그인은 그대로다.
 #[tauri::command(async)]
 pub fn codex_logout(app: AppHandle) -> Result<(), String> {
-    if run_codex_login(&app, &["logout"], Duration::from_secs(20), 0)? {
+    if run_cli(&app, Ai::Codex, &["logout"], Duration::from_secs(20), 0)?.success {
         return Ok(());
     }
     Err("로그아웃하지 못했습니다.".into())
@@ -249,7 +251,8 @@ pub struct TalkAnswer {
 #[serde(rename_all = "lowercase")]
 enum FailKind {
     Limit,
-    /// 앱에서 Codex에 로그인해야 한다.
+    /// 고른 AI가 이 컴퓨터에 없다.
+    Missing,
     Login,
     Other,
 }
@@ -262,8 +265,9 @@ pub struct Failure {
 }
 
 impl Failure {
-    fn codex_login() -> Self {
-        Failure { kind: FailKind::Login, text: "이 앱에서 쓸 Codex에 로그인되어 있지 않습니다. 설정에서 「Codex 로그인」을 눌러 주세요.".into() }
+    fn login(ai: Ai) -> Self {
+        let label = ai.label();
+        Failure { kind: FailKind::Login, text: format!("이 앱에서 쓸 {label}에 로그인되어 있지 않습니다. 설정의 「AI 설치와 로그인」에서 로그인해 주세요.") }
     }
 }
 
@@ -480,7 +484,7 @@ impl Ai {
         }
     }
 
-    fn program(self) -> &'static str {
+    pub fn program(self) -> &'static str {
         match self {
             Ai::Claude => "claude",
             Ai::Codex => "codex",
@@ -511,14 +515,14 @@ fn ask_and_wait<T: DeserializeOwned>(
 ) -> Result<T, Failure> {
     let dirs = search_dirs(app);
     let program = find_program(&dirs, ai.program())
-        .ok_or_else(|| format!("이 컴퓨터에서 {}를 찾지 못했습니다.", ai.label()))?;
+        .ok_or_else(|| Failure { kind: FailKind::Missing, text: format!("{} 설정의 「AI 설치와 로그인」에서 설치할 수 있습니다.", not_found(ai)) })?;
     let cache = app.path().app_cache_dir().map_err(|e| e.to_string())?;
     // 윈도우의 codex.cmd에는 줄바꿈이 든 값을 넘길 수 없어, 지시문을 요청 앞에 붙인다.
     let joined = ai == Ai::Codex && program.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("cmd"));
     let mut command = Command::new(program);
     if ai == Ai::Codex {
-        if !codex_signed_in(app) {
-            return Err(Failure::codex_login());
+        if signed_in(app, ai) != Some(true) {
+            return Err(Failure::login(ai));
         }
         command.env("CODEX_HOME", codex_home(app)?);
     }
@@ -558,9 +562,7 @@ fn ask_and_wait<T: DeserializeOwned>(
 /// 빈 폴더에서 부르고, 파일 읽기와 명령 실행을 주지 않으며, 전역 지침과 훅이 끼어들지 않게 한다.
 /// 고정된 지시문만 시스템 자리에 둔다. 자료처럼 남이 쓴 글은 지시와 같은 권한을 갖지 않도록 요청에만 넣는다.
 fn prepare(command: &mut Command, job: &Job, ai: Ai, cache: &Path, joined: bool) -> std::io::Result<()> {
-    let empty_dir = cache.join("empty");
-    fs::create_dir_all(&empty_dir)?;
-    command.current_dir(empty_dir);
+    command.current_dir(empty_dir(cache)?);
     match ai {
         Ai::Claude => {
             let schema: Value = serde_json::from_str(job.schema)?;
@@ -622,6 +624,12 @@ fn prepare(command: &mut Command, job: &Job, ai: Ai, cache: &Path, joined: bool)
     Ok(())
 }
 
+fn empty_dir(cache: &Path) -> std::io::Result<PathBuf> {
+    let dir = cache.join("empty");
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
 /// API 키 변수가 있으면 구독 대신 요금이 청구되므로 기본 변수만 남긴다.
 pub fn keep_only_basic_env(command: &mut Command, dirs: &[PathBuf]) {
     #[cfg(unix)]
@@ -648,6 +656,14 @@ pub fn keep_only_basic_env(command: &mut Command, dirs: &[PathBuf]) {
     }
 }
 
+/// 공식 설치기가 실행 파일을 두는 자리.
+pub fn official_dir(app: &AppHandle, ai: Ai) -> Option<PathBuf> {
+    if cfg!(windows) && ai == Ai::Codex {
+        return Some(app.path().local_data_dir().ok()?.join("Programs/OpenAI/Codex/bin"));
+    }
+    Some(app.path().home_dir().ok()?.join(".local/bin"))
+}
+
 /// Finder에서 켠 앱은 PATH가 짧아, 두 CLI가 흔히 설치되는 폴더를 더한다.
 pub fn search_dirs(app: &AppHandle) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
@@ -659,6 +675,8 @@ pub fn search_dirs(app: &AppHandle) -> Vec<PathBuf> {
         }
         #[cfg(windows)]
         dirs.push(home.join("AppData/Roaming/npm"));
+        #[cfg(windows)]
+        dirs.extend(official_dir(app, Ai::Codex));
         #[cfg(unix)]
         if let Ok(versions) = fs::read_dir(home.join(".nvm/versions/node")) {
             dirs.extend(versions.flatten().map(|version| version.path().join("bin")));
@@ -680,19 +698,19 @@ pub fn find_program(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-struct Output {
-    success: bool,
-    stdout: String,
-    stderr: String,
+pub struct Output {
+    pub success: bool,
+    pub stdout: String,
+    pub stderr: String,
 }
 
-enum RunError {
+pub enum RunError {
     Start(std::io::Error),
     Timeout,
     Stopped,
 }
 
-fn run(
+pub fn run(
     mut command: Command,
     input: String,
     timeout: Duration,
@@ -819,10 +837,7 @@ fn explain(ai: Ai, detail: &str, stderr: &str) -> Failure {
     let has = |words: &[&str]| words.iter().any(|word| lower.contains(word));
     let label = ai.label();
     if has(&["not logged in", "please run /login", "codex login", "401", "unauthorized", "authentication"]) {
-        match ai {
-            Ai::Claude => format!("{label}에 로그인되어 있지 않습니다. 터미널에서 claude auth login을 실행해 주세요.").into(),
-            Ai::Codex => Failure::codex_login(),
-        }
+        Failure::login(ai)
     } else if has(&["usage limit", "rate limit", "hit your limit", "limit reached", "429"]) {
         Failure { kind: FailKind::Limit, text: format!("{label}의 사용 한도에 도달했습니다.") }
     } else {

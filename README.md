@@ -12,7 +12,26 @@
 
 - 맥: Apple 실리콘과 macOS 13.3 이상
 - 윈도우: 64비트 윈도우 10이나 11
-- AI: 이 컴퓨터에 설치하고 로그인한 Claude Code나 Codex
+- AI: Claude Code나 Codex 가운데 하나와 그 계정. 이 컴퓨터에 없으면 앱에서 설치하고 로그인 가능
+
+## Claude Code와 Codex의 설치와 로그인
+
+고른 AI를 쓸 수 없으면 창 맨 아래의 상태표시줄에 「설치 필요」나 「로그인 필요」가 나옴. 누르거나 「설정」의 「AI 설치와 로그인」을 열어 시작함
+
+1. 「설치」를 눌러 받을 주소, 설치할 위치, 바뀌는 것 읽기
+2. 「받아서 설치」 누르기. 실행 파일이 200~350MB라 몇 분 걸리며, 그동안 앱 사용 가능
+3. 이어서 나오는 로그인 단추 누르기. 앱을 다시 켤 필요 없음
+
+- 설치 방법: [Claude Code](https://code.claude.com/docs/ko/setup)와 [Codex](https://learn.chatgpt.com/docs/codex/cli)의 공식 설치 파일을 https로 받아 그대로 실행. Node.js, Homebrew, 관리자 권한 불필요
+- 설치 위치: 맥은 `~/.local/bin`. 윈도우는 Claude Code가 사용자 폴더의 `.local\bin`, Codex가 `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`
+- 바뀌는 것: 공식 설치기가 Claude Code는 `~/.claude.json`과 `~/.claude/downloads`에, Codex는 `~/.codex/packages`에 씀. 윈도우의 Codex는 사용자 PATH도 바꿈. 맥의 셸 설정 파일은 바꾸지 않으므로, 터미널에서도 쓰려면 `~/.local/bin`을 PATH에 직접 더해야 함
+- Claude Code의 로그인: 터미널 창이 열리면 브라우저에서 로그인. 무료 계정으로는 쓸 수 없음
+- Codex의 로그인: 브라우저가 바로 열리며, 이 앱에서만 쓰는 로그인이라 터미널의 로그인과 별개
+- 로그인 정보: 두 회사의 프로그램이 직접 처리. 앱은 비밀번호나 토큰을 받거나 저장하지 않음
+- 이미 설치한 것: 다시 설치하거나 지우거나 갱신하지 않음. 버전이 낮거나 실행되지 않으면 알리기만 함
+- 그만두거나 앱을 끈 때: 설치한 것으로 보지 않으며, 다시 누르면 처음부터 설치. 받다 만 파일이 남을 수 있음
+
+**이 설치와 로그인은 실제로 해 보지 못함.** 되지 않으면 같은 창의 「공식 설치 페이지」에서 직접 설치해야 함
 
 ## 할 수 있는 일
 

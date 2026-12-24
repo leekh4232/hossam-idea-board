@@ -59,7 +59,9 @@ function newGroup(name, more) {
   return Object.assign({ id: uid('g'), name, human: false, color: used[0][1], x: null, y: null, side: 0, items: [] }, more);
 }
 // 글을 빈 곳에 놓아 만든 그룹의 이름. AI에 맡기기로 하면 이 함수만 바꾼다.
-function nameFor(item) {
+// 가져온 글은 이름으로 옮겨 적지 않는다. 이름은 글과 달리 보내도 되는지 확인받지 않고 AI로 가기 때문이다.
+const nameFor = item => item.imported ? IMPORTED_GROUP : shortName(item);
+function shortName(item) {
   const text = item.text.replace(/[?.!]$/, '');
   return text.length > 11 ? text.split(' ').slice(0, 2).join(' ') : text;
 }
@@ -92,6 +94,9 @@ function fromFile(f) {
     groups: f.groups.map(g => ({ id: g.id, name: g.name, human: g.named_by === 'human', color: g.color, x: g.note.x, y: g.note.y, side: g.map.side, items: g.items })),
     pending: f.pending.map(i => ({ ...i, pinned: false })),
   };
+  // 0.0.4까지는 가져온 글을 빈 곳에 놓으면 그 글이 이름이 되었다. 그 글이 보드에 그대로 있을 때만 알아볼 수 있다.
+  const leaked = new Set([...allItems(), ...state.pending].filter(i => i.imported).map(shortName));
+  for (const g of state.groups) if (!g.human && leaked.has(g.name)) g.name = IMPORTED_GROUP;
   calls = f.calls; ans.value = f.draft;
   // 기다리다가 꺼진 주제에는 질문이 없다. 저절로 다시 부르지 않고 멈춘 것으로 보여 준다.
   talk = Object.assign(newTalk(), f.talk, f.talk && (f.talk.now ? { status: 'ask' } : { status: 'fail', why: STOPPED }));

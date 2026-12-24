@@ -111,9 +111,9 @@ button:disabled{cursor:default;opacity:.5}
 .item.card .kind{left:12px;top:18px}
 .item.card>.del{right:8px;top:13px}
 .item.card:focus-visible{outline-offset:-5px}
-.item.line{display:flex;align-items:center}
-.item.line .txt{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.item.line .ai{flex:none;max-width:40%}
+.item.brief{display:flex;align-items:center}
+.item.brief .txt{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item.brief .ai{flex:none;max-width:40%}
 .root{display:grid;place-items:center;padding:0 24px;height:52px;border-radius:14px;background:var(--chrome);color:var(--chrome-ink);border:var(--edge-w) solid var(--edge);font-size:17px;font-weight:700;white-space:nowrap;pointer-events:none;opacity:0}
 [data-mode=map] .root{opacity:1}
 [data-skin=mono] .root{border-radius:0;background:#111;color:#fff}

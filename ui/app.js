@@ -203,7 +203,7 @@ function kidsOf({ items }, i) {
 }
 // 지금 보기에 그릴 상자 { id, g, i, kids, more }. 그리기, 끌기, 키보드, 내보내기가 함께 쓴다.
 // i: 글. 그룹의 상자에는 없다. kids: 하위가 있으면 true. more: 보이지 않는 하위 글의 개수.
-// card: 들어간 단계에서 글 하나가 포스트잇 한 장이면 true. line: 그 포스트잇에 한 줄로 줄여 적은 글이면 true.
+// card: 들어간 단계에서 글 하나가 포스트잇 한 장이면 true. brief: 그 포스트잇에 한 줄로 줄여 적은 글이면 true.
 let shown = [];
 const boxOf = id => shown.find(b => b.id === id);
 const columns = () => Math.min(5, Math.max(3, Math.floor((board.clientWidth - leftPad() - 60) / (W + GAP))));
@@ -220,7 +220,7 @@ function layoutLevel({ g, i }) {
     shown.push({ id: card.id, g, i: card, card: true, kids: count > 0, more: lines.reduce((left, l) => left - 1 - l.count, count) });
     pos.set(card.id, { x, y, w: W, h }); tall = Math.max(tall, h);
     lines.forEach((l, at) => {
-      shown.push({ id: l.i.id, g, i: l.i, line: true, kids: l.count > 0, more: l.count });
+      shown.push({ id: l.i.id, g, i: l.i, brief: true, kids: l.count > 0, more: l.count });
       pos.set(l.i.id, { x: x + 8, y: y + head + at * (LINE + 2), w: ITEM_W, h: LINE });
     });
   });
@@ -325,9 +325,9 @@ function makeItem(i) {
   return el;
 }
 // 상자 하나의 모양과 글. 내보내기(export.js)도 이것으로 사본을 만든다.
-function dress(el, { g, i, kids, more, card, line }) {
+function dress(el, { g, i, kids, more, card, brief }) {
   const map = isMap(), fold = el.querySelector('.more');
-  el.className = `${i ? 'item' : 'group'} c${g.color}${map ? i ? ' leaf' : ' pill' : ''}${map && g.side < 0 ? ' left' : ''}${card ? ' card' : ''}${line ? ' line' : ''}`;
+  el.className = `${i ? 'item' : 'group'} c${g.color}${map ? i ? ' leaf' : ' pill' : ''}${map && g.side < 0 ? ' left' : ''}${card ? ' card' : ''}${brief ? ' brief' : ''}`;
   // 포스트잇에서는 접지 않고 안으로 들어간다.
   fold.hidden = !kids && (map || !card); fold.classList.toggle('on', more > 0); fold.textContent = more ? `+${more}` : map ? '−' : i ? '들어가기' : '›';
   fold.title = map ? more ? `접힌 글 ${more}개 펼치기` : '하위 접기' : more ? `더 있는 하위 글 ${more}개를 보러 들어가기` : '들어가기'; fold.setAttribute('aria-label', fold.title);
@@ -342,7 +342,7 @@ function dress(el, { g, i, kids, more, card, line }) {
   if (text.contentEditable !== 'plaintext-only') text.textContent = i.text;
   badge.textContent = badgeOf(i); badge.hidden = !badge.textContent;
   badge.title = i.imported ? `가져온 대화 「${i.imported.name}」의 ${i.imported.places.join(', ')}. 누르면 원문을 보여 줌` : 'AI가 정리한 글. 누르면 어느 답에서 나왔는지 보여 줌';
-  el.setAttribute('aria-label', `${kind}${i.imported ? `, 가져온 대화의 ${badge.textContent}` : i.ai ? ', AI가 정리한 글' : ''}${map || card || line ? `, ${i.depth + 1}단계` : ''}${hiding}: ${i.text}`);
+  el.setAttribute('aria-label', `${kind}${i.imported ? `, 가져온 대화의 ${badge.textContent}` : i.ai ? ', AI가 정리한 글' : ''}${map || card || brief ? `, ${i.depth + 1}단계` : ''}${hiding}: ${i.text}`);
 }
 // from: 미분류에서 날아올 글의 처음 자리. fixed: 방금 놓아서 자리를 지킬 그룹.
 function render({ from, fixed } = {}) {
@@ -386,7 +386,7 @@ function renderLevel() {
   // 길면 가운데를 줄이고 앞뒤 둘씩은 남긴다.
   const skipped = trail.length > 5 ? trail.slice(2, last - 1) : [];
   way.replaceChildren(...trail.filter(step => !skipped.includes(step)).flatMap((step, n) => {
-    const el = button('', step.name, () => enter(step.id)); el.title = step.name;
+    const el = button('', step.name, () => goInto(step.id)); el.title = step.name;
     if (step === trail[last]) el.setAttribute('aria-current', 'page');
     const gap = make('span', '', n === 2 && skipped.length ? '› … ›' : '›');
     if (n === 2 && skipped.length) gap.title = skipped.map(o => o.name).join(' › ');
@@ -394,7 +394,7 @@ function renderLevel() {
   }));
   if (bare) $('bare').lastChild.textContent = talkOn() ? '「바로 적기」로 바꾸면 여기에 첫 하위 글을 적을 수 있습니다.' : '아래에 적으면 여기의 첫 하위 글이 됩니다. AI를 부르지 않습니다.';
 }
-function enter(id) { entered = id; render(); fit(); }
+function goInto(id) { entered = id; render(); fit(); }
 const paths = new Map();
 function drawLinks() {
   const live = new Set();
@@ -793,7 +793,7 @@ board.addEventListener('click', e => {
   const del = e.target.closest('.del'), act = e.target.closest('.g-act');
   if (e.target.closest('.ai')) toSource(e.target.closest('.item').dataset.i);
   const more = e.target.closest('.more');
-  if (more) { const { i, g } = more.parentElement.dataset; if (isMap()) toggleFold(boxOf(i || g)); else enter(i || g); }
+  if (more) { const { i, g } = more.parentElement.dataset; if (isMap()) toggleFold(boxOf(i || g)); else goInto(i || g); }
   if (del) removeItem(del.parentElement.dataset.i);
   if (act) {
     save(); const g = state.groups.find(o => o.id === act.parentElement.dataset.g);
@@ -822,7 +822,7 @@ function walk(box, key) {
   if (key === 'ArrowUp' || key === 'ArrowDown') { const next = line[at + (key === 'ArrowUp' ? -1 : 1)]; if (next) focusBox(next.id); return; }
   if (!isMap()) {
     const at = levelAt();
-    if (isOuter(key, g)) { enter(id); if (shown.length) focusBox(shown[0].id); else $('crumbs').lastChild.focus(); } else if (at) { enter(trailTo(at).at(-2).id); focusBox(at.i ? at.i.id : at.g.id); }
+    if (isOuter(key, g)) { goInto(id); if (shown.length) focusBox(shown[0].id); else $('crumbs').lastChild.focus(); } else if (at) { goInto(trailTo(at).at(-2).id); focusBox(at.i ? at.i.id : at.g.id); }
     return;
   }
   if (isOuter(key, g)) { if (more) toggleFold(box); else if (kids) focusBox(line[at + 1].id); return; }
@@ -1176,7 +1176,7 @@ function showBox(id) {
 function reveal(id) {
   if (boxOf(id)) return;
   const g = groupOf(id);
-  if (!isMap()) { const up = parentOf(g.items, atOf(g.items, id)); return enter(up ? up.id : null); }
+  if (!isMap()) { const up = parentOf(g.items, atOf(g.items, id)); return goInto(up ? up.id : null); }
   g.folded = false;
   for (let up = parentOf(g.items, atOf(g.items, id)); up; up = parentOf(g.items, atOf(g.items, up.id))) up.folded = false;
   render();

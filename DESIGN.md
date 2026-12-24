@@ -20,7 +20,7 @@
 - 사람이 고칠 수 있는 그룹 이름
 - 사용 중 언제든 바꾸는 포스트잇 모드와 마인드맵 모드
 - PDF, PNG, HTML, MD 내보내기
-- API 키 없이 이 컴퓨터에 설치된 Claude Code나 Codex 연결
+- API 키 없이 이 컴퓨터에 설치된 Claude Code나 Codex 연결. Claude Code는 사람이 켜면 이미 해 둔 API 키 사용
 - AI가 정리하는 때를 설정에서 선택(입력을 멈추면 모아서, 버튼을 누를 때만, 한 줄마다)
 - 세련된 디자인과 나중에 바꿀 수 있는 스킨
 - 맥·윈도우 설치형 앱
@@ -101,7 +101,7 @@ Miro, FigJam, Mural에는 선택한 메모를 AI가 주제별로 묶는 기능�
 
 ### 제외
 
-- API 키 입력
+- 앱에 API 키 입력
 - 사용자가 만든 스킨 불러오기(2026-12-23 결정). 기본 스킨 네 가지만 둠
 - 이름이 점으로 시작하는 파일과 폴더, `node_modules` 폴더의 읽기. 예외를 두지 않음(2026-12-24 결정)
 - 원본 슬라이드 파일의 수정이나 덧붙이기
@@ -156,7 +156,24 @@ Claude Code나 Codex가 없을 때 사람이 누르면 앱이 설치하고 로�
 - Codex: Apache-2.0이며 공식 설치기를 그대로 실행하는 데 걸리는 조항을 찾지 못함
 - Claude Code: [법률 안내](https://code.claude.com/docs/en/legal-and-compliance)는 제품에 미리 설치하거나 제품에서 실행하려면 상용 약관(Commercial Terms)에 동의하고 조건을 지키라고 함. 조건은 실행 파일을 고치지 않기, 로그인 방법을 막지 않기, 사용자마다 자기 계정 쓰기임
 - 지키는 것: 고치지 않은 공식 실행 파일, 사용자의 계정, Claude Code가 직접 하는 로그인
-- **판단이 필요한 것: 상용 약관의 동의와, API 키 변수를 빼고 부르는 지금의 동작이 「로그인 방법을 막지 않기」에 어긋나는지.** 둘 다 설치 기능이 아니라 앱이 `claude -p`를 부르는 것에서 이미 생긴 일임
+- **판단이 필요한 것: 상용 약관의 동의.** 설치 기능이 아니라 앱이 `claude -p`를 부르는 것에서 이미 생긴 일이며, 주인이 직접 확인함
+
+### Claude Code의 API 키 사용
+
+사용자가 이미 해 둔 API 키 로그인을 막지 않으려고 둔 설정임(2026-12-24 결정). `settings.json`의 `api_key`이며 기본은 꺼짐. Codex에는 없음
+
+- 켜는 순서: 「구독이 아니라 API 요금이 청구됩니다」를 보인 뒤 「켜기」를 눌러야 켜짐
+- 켜면 통과시키는 것: `ANTHROPIC_API_KEY` 하나. 값은 읽어 보이거나 적지 않음. `apiKeyHelper`는 Claude Code가 자기 설정에서 읽어 넘길 것이 없음
+- 넘기는 실행 인자: `--safe-mode`는 로그인을 평소대로 두어([문서](https://code.claude.com/docs/en/cli-reference)) API 키를 막지 않음
+- 부르기 전의 확인: `claude auth status`의 `authMethod`가 `api_key`나 `api_key_helper`일 때만 부름. 아니거나 확인하지 못하면 모델을 부르지 않고 알림. 구독으로 저절로 넘어가지 않게 하려는 것임
+- 버전이 낮을 때: 로그인을 묻지 않으므로 키를 확인하지 못해 부르지 않음
+- `ANTHROPIC_BASE_URL`이 있을 때: 키가 다른 회사의 것일 수 있어, 주소 없이 Anthropic으로 보내지 않도록 넘기지 않음
+- 넘기지 않는 것: `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, 클라우드 제공자의 변수. 이번 결정의 범위 밖임
+- 끈 때: 환경 변수를 빼는 앞의 동작 그대로임. Claude Code 설정에 적은 키와 `apiKeyHelper`는 꺼도 쓰이며, 화면에 API 요금이 청구된다고 표시함
+- 표시: 설정, 「AI 설치와 로그인」, 상태표시줄에 지금의 로그인 방법. `claude auth status`의 출력에서 `authMethod`만 읽고 나머지는 남기지 않음
+- 설정을 읽지 못할 때: 끈 것으로 보지 않고 부르지 않음
+
+Console 로그인으로 저장된 키가 `authMethod`에 어느 값으로 나오는지는 문서에 없음. **실제 API 키로는 확인하지 못함**
 
 **확인하지 못한 것: 두 운영체제에서의 실제 설치, 그만두기, 서명 확인, 터미널 창으로 하는 로그인**
 
@@ -742,7 +759,7 @@ Codex의 형식은 2026-12-24에 공개 소스(`codex-rs/protocol`, `codex-rs/ro
 
 ### 주제의 형식
 
-`topic.json`과 `turns/`를 합치면 아래의 모양임. 앞 버전의 `topics/<번호>.json`도 이 모양이라 그대로 서로 바꿀 수 있음. `topic.json`에는 `turns`와 `draft`와 `allowed`를 비워 적음. 정리 시점, 고른 AI, 스킨(`skin`), 보기 방식(`view`, `note` 또는 `map`)은 앱 데이터 폴더의 `settings.json`에 따로 저장함
+`topic.json`과 `turns/`를 합치면 아래의 모양임. 앞 버전의 `topics/<번호>.json`도 이 모양이라 그대로 서로 바꿀 수 있음. `topic.json`에는 `turns`와 `draft`와 `allowed`를 비워 적음. 정리 시점, 고른 AI, 스킨(`skin`), 보기 방식(`view`, `note` 또는 `map`), Claude Code의 API 키 사용(`api_key`)은 앱 데이터 폴더의 `settings.json`에 따로 저장함
 
 ```json
 {
@@ -1085,7 +1102,7 @@ npm run build
 
 ## 미결 사항
 
-- Anthropic의 상용 약관 동의와 API 키 변수를 빼는 동작의 판단. 「AI의 설치와 로그인」 절에 있음
+- Anthropic의 상용 약관 동의. 「AI의 설치와 로그인」 절에 있음
 - 그룹 안의 하위 그룹 허용 여부. 1차 버전은 한 단계만 지원함
 - 글이 100개를 넘을 때의 묶기 품질과 30초 제한의 적절성. 측정하지 않음
 - 최근 문답을 몇 개까지 보낼지. 앱은 앞의 문답 5개까지와 방금 답한 1개를 보내며, 알맞은 개수인지는 재지 않음

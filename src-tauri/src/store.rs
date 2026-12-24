@@ -279,6 +279,19 @@ pub struct Settings {
     skin: String,
     #[serde(default)]
     view: View,
+    /// Claude Code를 사용자가 해 둔 API 키로 부른다. 키는 적지 않는다.
+    #[serde(default)]
+    api_key: bool,
+}
+
+/// 읽지 못하면 끈 것으로 보지 않고 실패한다. 켠 사람의 글이 말없이 구독으로 가지 않게 한다.
+pub fn uses_api_key(app: &AppHandle) -> Result<bool, String> {
+    let failed = |e: String| format!("「API 키 사용」 설정을 읽지 못했습니다. {e}");
+    match fs::read(data_file(app, SETTINGS)?) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map(|settings: Settings| settings.api_key).map_err(|e| failed(e.to_string())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(failed(e.to_string())),
+    }
 }
 
 #[derive(Serialize)]

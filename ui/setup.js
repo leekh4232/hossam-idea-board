@@ -7,6 +7,10 @@ let ais = null;         // 앱이 확인한 { claude, codex }. 형식은 setup.r
 let installing = null;  // 설치하는 중이면 { ai, call, step, since, stopping }
 let planned = '';       // 받을 곳과 설치할 곳을 펴 둔 AI
 const setupWhy = {};    // AI -> 설치나 로그인이 안 된 까닭
+// Claude Code가 알려 준 로그인 방법. 형식은 setup.rs의 State.method다
+const METHODS = { 'claude.ai': '계정으로 로그인됨', oauth_token: '계정의 토큰으로 로그인됨', api_key: 'API 키로 사용, API 요금 청구', api_key_helper: 'API 키(apiKeyHelper)로 사용, API 요금 청구', third_party: '클라우드 제공자로 사용' };
+const byKey = ({ method }) => method === 'api_key' || method === 'api_key_helper';
+let askingKey = false;  // 「API 키 사용」을 켤지 묻는 중
 const setupNow = $('setupNow'), setupPop = $('pop-setup');
 
 async function showInstalled() {
@@ -14,8 +18,8 @@ async function showInstalled() {
   drawSetup();
 }
 // 쓸 수 없으면 무엇이 모자란지, 쓸 수 있으면 빈 글이다. 로그인을 확인하지 못한 것은 모자란 것으로 보지 않는다.
-const lackOf = ({ place, version, login }) => !place ? '설치 필요' : !version ? '실행되지 않음' : login === false ? '로그인 필요' : '';
-const stateOf = has => lackOf(has) || `${has.version} 버전${has.login ? ', 로그인됨' : ', 로그인은 확인하지 못함'}`;
+const lackOf = ({ place, version, login, keyless }) => !place ? '설치 필요' : !version ? '실행되지 않음' : keyless ? 'API 키를 찾지 못함' : login === false ? '로그인 필요' : '';
+const stateOf = has => lackOf(has) || `${has.version} 버전${has.login ? `, ${METHODS[has.method] || '로그인됨'}` : ', 로그인은 확인하지 못함'}`;
 function openSetup() { if (setupPop.hidden) openPop('setup'); }
 
 async function installAi(ai) {
@@ -36,7 +40,31 @@ async function loginTo(ai) {
   drawSetup();
 }
 
+// 저장하지 못했으면 앱은 앞의 값으로 부르므로 화면도 되돌린다.
+async function useApiKey(on) {
+  askingKey = false; conf.api_key = on;
+  if (!await saveSettings()) conf.api_key = !on;
+  await showInstalled(); usageMayChange();
+}
+
 /* ---------- 그리기 ---------- */
+function drawKey() {
+  const row = make('div', 'row'), els = [];
+  const ask = on => { askingKey = on; drawKey(); };
+  if (askingKey) {
+    els.push(make('p', 'warn', '구독이 아니라 API 요금이 청구됩니다.'), make('p', '', 'Claude Code에 이미 해 둔 API 키(환경 변수 ANTHROPIC_API_KEY나 apiKeyHelper)를 씁니다. 앱은 키를 받거나 저장하지 않습니다. 키를 찾지 못하면 구독으로 바꾸지 않고 멈춥니다.'));
+    row.append(button('small', '켜기', () => useApiKey(true)), button('small', '취소', () => ask(false)));
+  } else if (conf.api_key) {
+    els.push(make('p', '', ais.claude.keyless ? noKey() : 'API 키 사용을 켰습니다. 구독이 아니라 API 요금이 청구됩니다.'));
+    row.append(button('small', 'API 키 사용 끄기', () => useApiKey(false)));
+  } else {
+    if (byKey(ais.claude)) els.push(make('p', '', '꺼져 있지만 Claude Code의 설정에 API 키가 있어 API 요금이 청구됩니다. 구독으로 쓰려면 그 설정에서 키를 빼야 합니다.'));
+    row.append(button('small', 'API 키 사용', () => ask(true)));
+  }
+  $('claudeKey').replaceChildren(...els, row);
+}
+const noKey = () => ais.claude.older_than ? 'API 키 사용을 켰지만 Claude Code의 버전이 낮아 쓸 키가 있는지 확인하지 못했습니다. 새 버전으로 올리거나 API 키 사용을 꺼 주세요.'
+  : 'API 키 사용을 켰지만 쓸 키를 찾지 못했습니다. Finder나 시작 메뉴에서 켠 앱에는 터미널에만 적은 환경 변수가 보이지 않습니다. Claude Code 설정의 apiKeyHelper로 키를 주거나 API 키 사용을 꺼 주세요. ANTHROPIC_BASE_URL로 다른 주소를 쓰는 키는 넘기지 않습니다.';
 function elapsed() { const s = Math.floor((Date.now() - installing.since) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
 function drawElapsed() { const el = $('setupTime'); if (el) el.textContent = elapsed(); }
 function planEls(ai, { script, files, into, changes }) {
@@ -63,7 +91,8 @@ function setupEls(ai) {
   if (wanted) els.push(make('p', '', `이 앱에서 확인한 ${wanted}보다 낮은 버전이라 안 되는 것이 있을 수 있습니다. 설치했던 방법으로 새 버전으로 올려 주세요.`));
   if (plan && planned === ai) return [...els, ...planEls(ai, plan)];
   if (plan) row.append(Object.assign(button('small', why ? '다시 시도' : '설치', () => { planned = ai; drawSetup(); }), { disabled: !!installing }));
-  if (version && has.login === false) {
+  if (has.keyless) els.push(make('p', '', noKey()));
+  else if (version && has.login === false) {
     els.push(make('p', '', ai === 'Codex' ? '이 앱에서만 쓸 로그인입니다. 누르면 브라우저가 열립니다.' : '누르면 터미널 창이 열리고, Claude Code가 브라우저에서 로그인하게 합니다. 무료 계정으로는 쓸 수 없습니다. 터미널에서 claude auth login을 직접 실행해도 됩니다.'));
     row.append(button('small', `${ai} 로그인`, () => loginTo(ai)));
   }
@@ -74,8 +103,10 @@ function setupEls(ai) {
 // 설치하는 중이거나, 지금 고른 AI를 쓸 수 없을 때만 상태표시줄에 단추를 보인다.
 function drawSetup() {
   if (!ais) return;
+  // 켜면 키가 확인될 때만 AI를 부르므로, 확인하지 못한 것도 모자란 것이다.
+  ais.claude.keyless = conf.api_key && !!ais.claude.version && !byKey(ais.claude);
   for (const name of Object.values(AIS)) document.querySelectorAll('.has-' + name).forEach(el => { el.textContent = stateOf(ais[name]); });
-  showCodex();
+  showCodex(); drawKey(); if (usage) drawUsage();
   const lack = lackOf(ais[AIS[conf.ai]]);
   setupNow.hidden = !installing && !lack;
   setupNow.textContent = installing ? `${installing.ai} 설치하는 중` : `${conf.ai} ${lack}`;

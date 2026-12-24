@@ -5,6 +5,8 @@ use crate::digest::{DIGESTING, IMAGINING, MERGING};
 use crate::evidence::{self, Budget, Chosen, Passage};
 use crate::make::MAKING;
 use crate::memory::{self, RECALL_PROMPT, REMEMBERING};
+use crate::past::hide_secrets;
+use crate::setup;
 use crate::source;
 use crate::store::{self, Ask, Choice};
 use crate::usage;
@@ -163,6 +165,9 @@ pub fn run_cli(app: &AppHandle, ai: Ai, args: &[&str], timeout: Duration, call: 
         }
     }
     keep_only_basic_env(&mut command, &dirs);
+    if ai == Ai::Claude && store::uses_api_key(app)? {
+        pass_api_key(&mut command);
+    }
     run(command, String::new(), timeout, call).map_err(|e| match e {
         RunError::Start(e) => format!("{}를 실행하지 못했습니다. {e}", ai.label()),
         RunError::Timeout => format!("{}가 제때 끝나지 않았습니다. 다시 시도해 주세요.", ai.label()),
@@ -176,11 +181,16 @@ fn not_found(ai: Ai) -> String {
 
 /// 로그인되어 있으면 0으로 끝난다(두 회사의 공식 명령줄 문서). 확인하지 못했으면 None이다.
 pub fn signed_in(app: &AppHandle, ai: Ai) -> Option<bool> {
+    login_status(app, ai).map(|output| output.success)
+}
+
+/// 출력에는 이메일이 있을 수 있어 화면에 보이거나 적지 않는다.
+pub fn login_status(app: &AppHandle, ai: Ai) -> Option<Output> {
     let args = match ai {
         Ai::Claude => ["auth", "status"],
         Ai::Codex => ["login", "status"],
     };
-    run_cli(app, ai, &args, Duration::from_secs(10), 0).ok().map(|output| output.success)
+    run_cli(app, ai, &args, Duration::from_secs(10), 0).ok()
 }
 
 /// 사람이 「Codex 로그인」을 눌렀을 때만 부른다. Codex가 브라우저를 열고, 사람이 거기에서 마칠 때까지 기다린다.
@@ -254,6 +264,8 @@ enum FailKind {
     /// 고른 AI가 이 컴퓨터에 없다.
     Missing,
     Login,
+    /// 「API 키 사용」을 켰는데 쓸 키가 없거나 맞지 않는다.
+    Key,
     Other,
 }
 
@@ -269,6 +281,11 @@ impl Failure {
         let label = ai.label();
         Failure { kind: FailKind::Login, text: format!("이 앱에서 쓸 {label}에 로그인되어 있지 않습니다. 설정의 「AI 설치와 로그인」에서 로그인해 주세요.") }
     }
+}
+
+/// 앞이 까닭이고, 뒤는 구독으로 저절로 바꾸지 않았다는 안내다.
+fn key_failure(why: &str) -> Failure {
+    Failure { kind: FailKind::Key, text: format!("{why} 구독으로 바꿔 부르지 않았습니다. 키를 확인하거나 설정에서 「API 키 사용」을 꺼 주세요.") }
 }
 
 impl From<String> for Failure {
@@ -519,6 +536,10 @@ fn ask_and_wait<T: DeserializeOwned>(
     let cache = app.path().app_cache_dir().map_err(|e| e.to_string())?;
     // 윈도우의 codex.cmd에는 줄바꿈이 든 값을 넘길 수 없어, 지시문을 요청 앞에 붙인다.
     let joined = ai == Ai::Codex && program.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("cmd"));
+    let by_key = ai == Ai::Claude && store::uses_api_key(app)?;
+    if by_key && !setup::claude_has_key(app) {
+        return Err(key_failure("Claude Code가 쓸 API 키를 확인하지 못했습니다."));
+    }
     let mut command = Command::new(program);
     if ai == Ai::Codex {
         if signed_in(app, ai) != Some(true) {
@@ -529,6 +550,9 @@ fn ask_and_wait<T: DeserializeOwned>(
     prepare(&mut command, job, ai, &cache, joined)
         .map_err(|e| format!("AI를 부를 준비를 하지 못했습니다. {e}"))?;
     keep_only_basic_env(&mut command, &dirs);
+    if by_key {
+        pass_api_key(&mut command);
+    }
 
     let mut input = format!("{more}{request}");
     let chars = job.prompt.chars().count() + input.chars().count();
@@ -552,11 +576,15 @@ fn ask_and_wait<T: DeserializeOwned>(
         }
         Ai::Codex => read_codex(&output.stdout),
     };
-    match answer {
-        Ok(answer) if output.success => Ok(answer),
-        Ok(_) => Err(explain(ai, "", &output.stderr)),
-        Err(detail) => Err(explain(ai, &detail, &output.stderr)),
-    }
+    let failure = match answer {
+        Ok(answer) if output.success => return Ok(answer),
+        Ok(_) => explain(ai, "", &output.stderr),
+        Err(detail) => explain(ai, &detail, &output.stderr),
+    };
+    Err(match failure.kind {
+        FailKind::Login if by_key => key_failure("API 키로 로그인하지 못했습니다."),
+        _ => failure,
+    })
 }
 
 /// 빈 폴더에서 부르고, 파일 읽기와 명령 실행을 주지 않으며, 전역 지침과 훅이 끼어들지 않게 한다.
@@ -630,7 +658,7 @@ fn empty_dir(cache: &Path) -> std::io::Result<PathBuf> {
     Ok(dir)
 }
 
-/// API 키 변수가 있으면 구독 대신 요금이 청구되므로 기본 변수만 남긴다.
+/// API 키 변수가 있으면 구독 대신 요금이 청구되므로 기본 변수만 남긴다. 사람이 켰을 때만 pass_api_key로 더한다.
 pub fn keep_only_basic_env(command: &mut Command, dirs: &[PathBuf]) {
     #[cfg(unix)]
     const KEPT: &[&str] = &["HOME", "USER", "LOGNAME", "SHELL", "LANG", "TMPDIR"];
@@ -653,6 +681,15 @@ pub fn keep_only_basic_env(command: &mut Command, dirs: &[PathBuf]) {
     // npm으로 설치한 codex는 node를 PATH에서 찾는다.
     if let Ok(path) = std::env::join_paths(dirs) {
         command.env("PATH", path);
+    }
+}
+
+/// 사용자가 이미 둔 키 변수를 값은 보지 않고 넘긴다. apiKeyHelper는 Claude Code가 자기 설정에서 직접 읽어 넘길 것이 없다.
+/// 주소를 바꿔 쓰는 키는 다른 회사의 것일 수 있어, 그 주소 없이 Anthropic으로 보내지 않는다.
+fn pass_api_key(command: &mut Command) {
+    let set = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+    if let Some(key) = set("ANTHROPIC_API_KEY").filter(|_| set("ANTHROPIC_BASE_URL").is_none()) {
+        command.env("ANTHROPIC_API_KEY", key);
     }
 }
 
@@ -843,7 +880,7 @@ fn explain(ai: Ai, detail: &str, stderr: &str) -> Failure {
     } else {
         let filled = |line: &&str| !line.trim().is_empty();
         let line = detail.lines().find(filled).or(stderr.lines().rfind(filled));
-        let short: String = line.unwrap_or("까닭을 알 수 없음").trim().chars().take(160).collect();
+        let short: String = hide_secrets(line.unwrap_or("까닭을 알 수 없음").trim()).chars().take(160).collect();
         format!("{label}가 정해진 답을 주지 않았습니다. ({short})").into()
     }
 }

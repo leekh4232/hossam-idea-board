@@ -7,6 +7,7 @@
 use crate::ai::{self, Ai, RunError};
 use crate::{feedback, past, read};
 use serde::Serialize;
+use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -44,6 +45,8 @@ pub struct State {
     older_than: Option<String>,
     /// 이 앱에서 쓸 로그인이 있는지. 확인하지 못했으면 None이다.
     login: Option<bool>,
+    /// Claude Code가 지금 쓰는 로그인 방법(공식 명령줄 문서의 authMethod). Codex이거나 모르면 None이다.
+    method: Option<String>,
     /// 없거나, 공식 설치 위치의 것이 실행되지 않을 때만 있다. 다른 방법으로 설치한 것은 건드리지 않는다.
     plan: Option<Plan>,
 }
@@ -132,17 +135,26 @@ fn look(app: &AppHandle, ai: Ai) -> State {
     let version = place.as_ref().and_then(|_| version_of(app, ai, LOOK_TIME, 0).ok());
     let old = version.is_some_and(|version| version < confirmed(ai));
     // 낮은 버전에는 로그인을 묻는 명령이 없을 수 있고, 그러면 그 말을 질문으로 받아 모델을 부를 수 있다.
-    let login = version.filter(|_| !old).and_then(|_| ai::signed_in(app, ai));
+    let status = version.filter(|_| !old).and_then(|_| ai::login_status(app, ai));
+    let method = status.as_ref().filter(|_| ai == Ai::Claude).and_then(|status| {
+        Some(serde_json::from_str::<Value>(&status.stdout).ok()?["authMethod"].as_str()?.to_string())
+    });
     let official = ai::official_dir(app, ai);
     let ours = |place: &PathBuf| place.parent() == official.as_deref();
     let installable = version.is_none() && place.as_ref().is_none_or(ours);
     State {
-        login,
+        login: status.map(|status| status.success),
+        method,
         older_than: old.then(|| shown(confirmed(ai))),
         version: version.map(shown),
         plan: installable.then(|| plan(ai, app)),
         place,
     }
+}
+
+/// Claude Code가 다음 호출에 API 키를 쓸 것이 확실할 때만 true다.
+pub fn claude_has_key(app: &AppHandle) -> bool {
+    look(app, Ai::Claude).method.is_some_and(|method| ["api_key", "api_key_helper"].contains(&method.as_str()))
 }
 
 fn shown(version: Version) -> String {

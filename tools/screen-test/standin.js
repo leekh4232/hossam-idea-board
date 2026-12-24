@@ -43,11 +43,11 @@ const Item = struct({ id: text, text, pinned: yes, ai: or(yes, false), imported:
 const PendingItem = struct({ id: text, text, ai: or(yes, false), imported: omitted(Imported) });
 const Group = struct({ id: text, name: text, named_by: one('ai', 'human'), color: int(0, 255), note: struct({ x: real, y: real }), map: struct({ side: int(-128, 127) }), items: list(Item) });
 const Topic = struct({ title: text, skin: text, groups: list(Group), pending: list(PendingItem), calls: or(int(0, 2 ** 32 - 1), 0), draft: or(text, ''), talk: option(Talk) });
-const Settings = struct({ when: one('auto', 'button', 'each'), ai: AI, skin: or(text, ''), view: or(one('note', 'map'), 'note') });
+const Settings = struct({ when: one('auto', 'button', 'each'), ai: AI, skin: or(text, ''), view: or(one('note', 'map'), 'note'), api_key: or(yes, false) });
 const WHO = omitted(one('me', 'ai', 'unknown'));
 const Edit = struct({ place: text, text });
 const Excerpt = struct({ id: text, kind: one('text', 'note', 'code', 'output'), place: text, text, picked: yes, edit: option(Edit), allowed: or(list(AI), []), who: WHO });
-const Chat = struct({ service: option(one('ChatGPT', 'Claude')), time: option(u64) });
+const Chat = struct({ service: option(one('ChatGPT', 'Claude', 'Claude Code', 'Codex')), time: option(u64) });
 const InFolder = struct({ root: text, path: text });
 const Origin = struct({ from: one('file', 'url', 'paste'), format: text, at: text, folder: omitted(InFolder) });
 const Source = struct({ id: text, origin: or(Origin, { from: 'paste', format: '', at: '' }), alias: text, using: yes, read_at: u64, notes: or(list(text), []), pieces: list(Excerpt), chat: omitted(Chat), blocked: omitted(text) });
@@ -173,7 +173,7 @@ const COMMANDS = {
   move_old_board: command({}, () => null),
   load_settings: command({}, function () { return { data: this.get('settings'), kept: null }; }),
   save_settings: command({ settings: Settings }, function ({ settings }) { this.put('settings', settings); }),
-  installed_ais: command({}, () => { const ready = { place: '/ai', version: '9.9.9', older_than: null, login: true, plan: null }; return { claude: ready, codex: ready }; }),
+  installed_ais: command({}, () => { const ready = { place: '/ai', version: '9.9.9', older_than: null, login: true, method: null, plan: null }; return { claude: ready, codex: ready }; }),
   read_usage: command({ ai: AI }, () => ({ at: Date.now(), windows: [{ name: '5시간', used_percent: 25, resets_at: null, state: null }] })),
   list_topics: command({}, function () {
     const topics = [...this.disk.keys()].filter(f => f.startsWith('topics/')).map(f => {

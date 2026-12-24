@@ -42,6 +42,7 @@ function drawUsage() {
   const { data, why } = usage;
   const parts = data ? ['계정 사용량', ...data.windows.map(windowText), `${clockOf(data.at)}에 받음`]
     : [why ? `계정 사용량 조회 불가: ${why}` : '계정 사용량 확인 중'];
+  if (usage.ai === 'Claude Code' && ais && byKey(ais.claude)) parts.unshift(METHODS[ais.claude.method]);
   $('usage').replaceChildren(...parts.map(text => make('span', '', text)));
 }
 

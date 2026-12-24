@@ -32,7 +32,7 @@ let busy = null;    // 글을 묶는 AI를 기다리는 동안 { count, ids, cal
 let failed = null;  // 글 묶기가 실패했으면 { text, retry, ai }
 // 한 번 보냈거나 되돌려 놓은 글. 이런 글만 남았을 때는 저절로 AI를 부르지 않는다.
 const tried = new Set();
-const conf = { when: 'auto', ai: 'Claude Code', skin: 'studio', view: 'note' };
+const conf = { when: 'auto', ai: 'Claude Code', skin: 'studio', view: 'note', api_key: false };
 const pos = new Map(), els = new Map();
 const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const kindOf = s => /[?？]$|(까|나요|는가|는지|을지|ㄹ지)$/.test(s) ? '질문' : /(다|요|죠|자|네)[.!]?$/.test(s) && !/(필요|중요|개요)$/.test(s) && /\s/.test(s) ? '문장' : /\s/.test(s) && s.length > 9 ? '메모' : '단어';
@@ -130,7 +130,8 @@ function showSaved(ok) {
 }
 // 잇달아 바꿔도 앞의 저장이 끝난 뒤 저장해 마지막에 고른 값이 남는다.
 let settingsSaving = Promise.resolve();
-function saveSettings() { settingsSaving = settingsSaving.then(() => invoke('save_settings', { settings: conf })).catch(e => say(`설정을 저장하지 못했습니다. ${e}`, 15000)); }
+// 저장했으면 true다.
+function saveSettings() { return settingsSaving = settingsSaving.then(() => invoke('save_settings', { settings: conf })).then(() => true, e => { say(`설정을 저장하지 못했습니다. ${e}`, 15000); return false; }); }
 
 /* ---------- 크기 재기 ---------- */
 const cache = new Map();
@@ -901,9 +902,10 @@ function renderNow() {
     const swap = otherAi(), limit = why.kind === 'limit' && talk.ai === conf.ai, row = make('div', 'row');
     box.append(make('p', 'bad', why.text));
     box.append(make('p', '', '적은 답은 대화에 그대로 있고, 보드도 바뀌지 않았습니다.' + (limit ? ` ${swap}로 바꿔도 지금까지의 대화가 이어집니다.` : '')));
-    const again = button('btn' + (limit || ['login', 'missing'].includes(why.kind) ? '' : ' main'), '다시 보내기', () => { callTalk(); ans.focus(); });
+    const again = button('btn' + (limit || ['login', 'missing', 'key'].includes(why.kind) ? '' : ' main'), '다시 보내기', () => { callTalk(); ans.focus(); });
     const change = button('btn' + (limit ? ' main' : ''), `${swap}로 바꿔 보내기`, () => { setAi(swap); callTalk(); ans.focus(); });
     if (why.kind === 'login') row.append(button('btn main', `${talk.ai} 로그인`, () => { openSetup(); loginTo(talk.ai); }));
+    if (why.kind === 'key') row.append(button('btn main', '로그인 상태 보기', openSetup));
     if (why.kind === 'missing') row.append(button('btn main', `${talk.ai} 설치`, openSetup));
     row.append(...(limit ? [change, again] : [again, change]), button('btn', '질문 없이 바로 적기', () => setWay('write'))); box.append(row);
     if ((freshPast().length || talk.sourceFirst) && talk.queue.length && !openTurn()) row.append(button('btn', '미뤄 둔 질문으로 돌아가기', skipNew));

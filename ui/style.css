@@ -156,6 +156,8 @@ button:disabled{cursor:default;opacity:.5}
 .pop p{margin:12px 0 0;font-size:13px;line-height:20px;color:var(--chrome-sub)}
 .opt{display:flex;align-items:flex-start;gap:10px;padding:7px 8px;margin:0 -8px;border-radius:7px;cursor:pointer}
 .opt:hover{background:var(--chrome-2)}
+.codex{margin-left:26px}
+.codex p{margin:0 0 6px}
 .opt input{margin:3px 0 0;accent-color:var(--accent)}
 .opt small{display:block;font-size:12px;line-height:18px;color:var(--chrome-sub)}
 .skins{display:grid;grid-template-columns:1fr 1fr;gap:12px}

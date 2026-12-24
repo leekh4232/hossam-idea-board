@@ -809,8 +809,9 @@ function renderNow() {
     const swap = otherAi(), limit = why.kind === 'limit' && talk.ai === conf.ai, row = make('div', 'row');
     box.append(make('p', 'bad', why.text));
     box.append(make('p', '', '적은 답은 대화에 그대로 있고, 보드도 바뀌지 않았습니다.' + (limit ? ` ${swap}로 바꿔도 지금까지의 대화가 이어집니다.` : '')));
-    const again = button('btn' + (limit ? '' : ' main'), '다시 보내기', () => { callTalk(); ans.focus(); });
+    const again = button('btn' + (limit || why.kind === 'login' ? '' : ' main'), '다시 보내기', () => { callTalk(); ans.focus(); });
     const change = button('btn' + (limit ? ' main' : ''), `${swap}로 바꿔 보내기`, () => { setAi(swap); callTalk(); ans.focus(); });
+    if (why.kind === 'login') row.append(button('btn main', 'Codex 로그인', () => { openPop('set'); codexLogin(); }));
     row.append(...(limit ? [change, again] : [again, change]), button('btn', '질문 없이 바로 적기', () => setWay('write'))); box.append(row);
     if ((freshPast().length || talk.sourceFirst) && talk.queue.length && !openTurn()) row.append(button('btn', '미뤄 둔 질문으로 돌아가기', skipNew));
   } else {
@@ -1050,8 +1051,29 @@ $('skins').append(...SKINS.map(([id, label]) => {
 }));
 async function showInstalled() {
   const has = await invoke('installed_ais');
+  showCodex(has);
   for (const ai of ['claude', 'codex']) document.querySelectorAll('.has-' + ai).forEach(el => { el.textContent = has[ai] ? '이 컴퓨터에 설치됨' : '이 컴퓨터에서 찾지 못함'; });
 }
+// 앱에서 쓰는 Codex의 로그인은 터미널의 Codex와 따로다. 전역 지침이 함께 전송되지 않게 홈을 나눴기 때문이다.
+let signingIn = 0;  // 로그인을 기다리는 호출의 번호
+function showCodex({ codex, codex_login: ok }) {
+  $('codexLogin').hidden = !codex;
+  $('codexState').textContent = signingIn ? '브라우저에서 로그인을 마치면 이어집니다. 10분까지 기다립니다.' : ok ? '이 앱에서 쓸 Codex에 로그인되어 있습니다.' : 'Codex를 쓰려면 이 앱에서 한 번 더 로그인해야 합니다. 터미널에서 쓰는 Codex의 로그인은 읽거나 바꾸지 않습니다.';
+  $('codexIn').hidden = !!signingIn || ok; $('codexStop').hidden = !signingIn; $('codexOut').hidden = !!signingIn || !ok;
+}
+async function codexLogin() {
+  if (signingIn) return;
+  signingIn = nextCall(); showCodex({ codex: true });
+  let why = '';
+  try { await invoke('codex_login', { call: signingIn }); } catch (e) { why = String(e); }
+  signingIn = 0; say(why || '이 앱에서 쓸 Codex에 로그인했습니다', 6000);
+  await showInstalled(); usageMayChange();
+}
+$('codexIn').onclick = codexLogin; $('codexStop').onclick = () => stopCall(signingIn);
+$('codexOut').onclick = async () => {
+  try { await invoke('codex_logout'); say('이 앱의 Codex에서 로그아웃했습니다'); } catch (e) { say(String(e), 8000); }
+  await showInstalled(); usageMayChange();
+};
 
 /* ---------- 시작 ---------- */
 addEventListener('resize', () => fit(false));

@@ -160,6 +160,7 @@ fn ask_codex(app: &AppHandle) -> Result<Usage, String> {
         // 사용자 설정에 다른 제공자가 있어도, 대화를 부를 때와 같은 로그인의 한도를 읽는다.
         .args(["-c", "model_provider=openai"])
         .args(["--disable", "hooks", "--disable", "plugins", "--disable", "apps"])
+        .env("CODEX_HOME", ai::codex_home(app)?)
         .env("CODEX_EXEC_SERVER_URL", "none")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -224,7 +225,7 @@ fn codex_windows(message: &Value) -> Result<Vec<Window>, String> {
     if let Some(error) = message["error"].as_object() {
         let text = error.get("message").and_then(Value::as_str).unwrap_or_default();
         return Err(if text.contains("codex account authentication required") {
-            "Codex에 로그인되어 있지 않음"
+            "이 앱에서 쓸 Codex에 로그인되어 있지 않음. 설정에서 로그인할 수 있음"
         } else if text.contains("chatgpt authentication required") {
             "ChatGPT 계정으로 로그인한 Codex에서만 알 수 있음"
         } else {

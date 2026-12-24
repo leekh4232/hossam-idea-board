@@ -50,6 +50,8 @@ fn main() {
             store::load_settings,
             store::save_settings,
             ai::installed_ais,
+            ai::codex_login,
+            ai::codex_logout,
             ai::ask_ai,
             ai::ask_talk,
             ai::stop_ai,

@@ -121,6 +121,8 @@ Tauri를 씀. 화면을 웹 기술로 만들어 시안을 거의 그대로 옮�
 - 호출 옵션과 고른 까닭은 `tools/measure-ai/README.md`에 있음
 - 부를 때마다 같은 지시문은 요청과 다른 자리로 보냄. CLI가 캐시에서 다시 읽어 사용량을 아끼게 하려는 것이며, 두 회사의 캐시가 메시지의 끝에서 저장되어 한 메시지 안에서 차례만 바꿔서는 효과가 없음
 - 지시문의 자리: Claude Code는 `--system-prompt-file`, Codex는 `developer_instructions`. 자료, 지난 작업, 보드처럼 바뀌거나 남이 쓴 글과 그것을 다루는 덧붙임 지시문은 지금처럼 요청에 넣음
+- Codex의 홈: 앱 데이터 폴더의 `codex`를 `CODEX_HOME`으로 씀. Codex는 홈의 `AGENTS.md`를 언제나 읽고 이것만 끄는 옵션이 없어, 사용자의 전역 지침이 함께 전송되지 않게 홈을 나눔
+- Codex의 로그인: 사람이 설정의 「Codex 로그인」을 누르면 이 홈에서 `codex login`을 부름. 브라우저는 Codex가 엶. AI를 부르기 전에 `codex login status`가 0으로 끝나는지 보고, 아니면 부르지 않고 로그인을 안내함. 이 명령들의 출력에는 로그인 주소나 키의 일부가 있을 수 있어 화면과 파일에 옮기지 않음
 - 윈도우의 `codex.cmd`: 줄바꿈이 든 값을 넘길 수 없어 지시문을 요청 앞에 붙임
 - Claude Code의 캐시: `FORCE_PROMPT_CACHING_5M=1`로 5분만 유지. 구독에서는 저장 요금이 2배인 1시간 캐시를 요청하는데([공식 문서](https://code.claude.com/docs/en/prompt-caching)), 요청에 든 글은 다시 읽지 않아 이득이 없음
 - 옵션이 생긴 버전: `--system-prompt-file`은 1.0.55, `FORCE_PROMPT_CACHING_5M`은 2.1.108로, 앱이 이미 쓰는 `--safe-mode`(2.1.169)보다 앞섬. `developer_instructions`도 이미 쓰는 `--ignore-user-config`보다 앞섬. 그래서 더 요구하는 버전이 없음
@@ -155,7 +157,7 @@ AI를 부르지 않고 글에서 바로 지음. 11자 이하면 글 그대로, �
 - Codex(`gpt-6-luna`, `low`): 처음 6.15초에 0.881, 추가 5.13초에 0.970
 - 네 번 모두 빠진 번호, 없는 번호, 중복 번호 없음
 
-**AI마다 단계별 1번만 재어 두 AI의 우열을 말할 수 없음.** Codex는 `~/.codex/AGENTS.md`의 전역 지침을 함께 읽어 OpenAI로 보내므로 두 AI의 조건도 다름. 구독 로그인을 유지한 채 이것만 끄는 옵션은 찾지 못함
+**AI마다 단계별 1번만 재어 두 AI의 우열을 말할 수 없음.** Codex는 `~/.codex/AGENTS.md`의 전역 지침을 함께 읽어 OpenAI로 보내므로 두 AI의 조건도 다름. 그때는 앱 전용 홈을 쓰기 전이었음
 
 ### 대화의 호출 규칙
 

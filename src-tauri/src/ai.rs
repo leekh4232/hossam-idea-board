@@ -5,7 +5,7 @@ use crate::digest::{DIGESTING, IMAGINING, MERGING};
 use crate::evidence::{self, Budget, Chosen, Passage};
 use crate::make::MAKING;
 use crate::source;
-use crate::store::{Ask, Choice};
+use crate::store::{self, Ask, Choice};
 use crate::usage;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -116,6 +116,8 @@ pub enum Ai {
 pub struct Installed {
     claude: bool,
     codex: bool,
+    /// 앱 전용 로그인이 있으면 true다.
+    codex_login: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -139,10 +141,61 @@ pub struct Answer {
 #[tauri::command(async)]
 pub fn installed_ais(app: AppHandle) -> Installed {
     let dirs = search_dirs(&app);
-    Installed {
-        claude: find_program(&dirs, "claude").is_some(),
-        codex: find_program(&dirs, "codex").is_some(),
+    let codex = find_program(&dirs, "codex").is_some();
+    Installed { claude: find_program(&dirs, "claude").is_some(), codex, codex_login: codex && codex_signed_in(&app) }
+}
+
+/// 앱만 쓰는 Codex의 홈. 사용자의 ~/.codex를 쓰면 그 안의 전역 지침(AGENTS.md)이 부를 때마다 함께 전송되고, 끄는 옵션이 없다.
+/// 로그인 정보는 Codex가 이 폴더에 직접 쓴다. 앱은 읽지도 옮기지도 않는다.
+pub fn codex_home(app: &AppHandle) -> Result<PathBuf, String> {
+    let home = store::data_file(app, "codex")?;
+    let failed = |e: std::io::Error| format!("Codex의 로그인을 둘 폴더를 만들지 못했습니다. {e}");
+    fs::create_dir_all(&home).map_err(failed)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).map_err(failed)?;
     }
+    Ok(home)
+}
+
+/// 로그인을 다루는 명령을 앱 전용 홈에서 부른다. 출력에는 로그인 주소나 키의 일부가 있을 수 있어 돌려주지도 적지도 않는다.
+fn run_codex_login(app: &AppHandle, args: &[&str], timeout: Duration, call: u64) -> Result<bool, String> {
+    let dirs = search_dirs(app);
+    let program = find_program(&dirs, "codex").ok_or("이 컴퓨터에서 Codex를 찾지 못했습니다.")?;
+    let home = codex_home(app)?;
+    let mut command = Command::new(program);
+    command.current_dir(&home).args(args).env("CODEX_HOME", &home);
+    keep_only_basic_env(&mut command, &dirs);
+    match run(command, String::new(), timeout, call) {
+        Ok(output) => Ok(output.success),
+        Err(RunError::Start(e)) => Err(format!("Codex를 실행하지 못했습니다. {e}")),
+        Err(RunError::Timeout) => Err("Codex가 제때 끝나지 않았습니다. 다시 시도해 주세요.".into()),
+        Err(RunError::Stopped) => Err("로그인을 그만뒀습니다.".into()),
+    }
+}
+
+/// 로그인되어 있으면 0으로 끝난다(공식 명령줄 문서). 모델을 부르지 않는다.
+fn codex_signed_in(app: &AppHandle) -> bool {
+    run_codex_login(app, &["login", "status"], Duration::from_secs(10), 0) == Ok(true)
+}
+
+/// 사람이 「Codex 로그인」을 눌렀을 때만 부른다. Codex가 브라우저를 열고, 사람이 거기에서 마칠 때까지 기다린다.
+#[tauri::command(async)]
+pub fn codex_login(app: AppHandle, call: u64) -> Result<(), String> {
+    if run_codex_login(&app, &["login"], Duration::from_secs(600), call)? {
+        return Ok(());
+    }
+    Err("로그인하지 못했습니다. 다시 시도해 주세요.".into())
+}
+
+/// 앱 전용 로그인만 지운다. 터미널에서 쓰는 Codex의 로그인은 그대로다.
+#[tauri::command(async)]
+pub fn codex_logout(app: AppHandle) -> Result<(), String> {
+    if run_codex_login(&app, &["logout"], Duration::from_secs(20), 0)? {
+        return Ok(());
+    }
+    Err("로그아웃하지 못했습니다.".into())
 }
 
 #[derive(Deserialize)]
@@ -195,6 +248,8 @@ pub struct TalkAnswer {
 #[serde(rename_all = "lowercase")]
 enum FailKind {
     Limit,
+    /// 앱에서 Codex에 로그인해야 한다.
+    Login,
     Other,
 }
 
@@ -203,6 +258,12 @@ enum FailKind {
 pub struct Failure {
     kind: FailKind,
     text: String,
+}
+
+impl Failure {
+    fn codex_login() -> Self {
+        Failure { kind: FailKind::Login, text: "이 앱에서 쓸 Codex에 로그인되어 있지 않습니다. 설정에서 「Codex 로그인」을 눌러 주세요.".into() }
+    }
 }
 
 impl From<String> for Failure {
@@ -412,13 +473,6 @@ impl Ai {
             Ai::Codex => "codex",
         }
     }
-
-    fn login_command(self) -> &'static str {
-        match self {
-            Ai::Claude => "claude auth login",
-            Ai::Codex => "codex login",
-        }
-    }
 }
 
 pub async fn ask<T: DeserializeOwned + Send + 'static>(
@@ -449,6 +503,12 @@ fn ask_and_wait<T: DeserializeOwned>(
     // 윈도우의 codex.cmd에는 줄바꿈이 든 값을 넘길 수 없어, 지시문을 요청 앞에 붙인다.
     let joined = ai == Ai::Codex && program.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("cmd"));
     let mut command = Command::new(program);
+    if ai == Ai::Codex {
+        if !codex_signed_in(app) {
+            return Err(Failure::codex_login());
+        }
+        command.env("CODEX_HOME", codex_home(app)?);
+    }
     prepare(&mut command, job, ai, &cache, joined)
         .map_err(|e| format!("AI를 부를 준비를 하지 못했습니다. {e}"))?;
     keep_only_basic_env(&mut command, &dirs);
@@ -746,7 +806,10 @@ fn explain(ai: Ai, detail: &str, stderr: &str) -> Failure {
     let has = |words: &[&str]| words.iter().any(|word| lower.contains(word));
     let label = ai.label();
     if has(&["not logged in", "please run /login", "codex login", "401", "unauthorized", "authentication"]) {
-        format!("{label}에 로그인되어 있지 않습니다. 터미널에서 {}을 실행해 주세요.", ai.login_command()).into()
+        match ai {
+            Ai::Claude => format!("{label}에 로그인되어 있지 않습니다. 터미널에서 claude auth login을 실행해 주세요.").into(),
+            Ai::Codex => Failure::codex_login(),
+        }
     } else if has(&["usage limit", "rate limit", "hit your limit", "limit reached", "429"]) {
         Failure { kind: FailKind::Limit, text: format!("{label}의 사용 한도에 도달했습니다.") }
     } else {

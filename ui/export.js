@@ -27,7 +27,7 @@ function toTalkMd() {
 }
 
 /* ---------- 보드의 사본 ----------
-   화면을 찍는 기능은 맥과 윈도우가 다르고 창 밖은 찍지 못한다. 그래서 화면의 요소를 복사해, HTML에는 그대로 담고 그림은 거기에서 자리와 색을 읽어 그린다.
+   화면을 찍는 기능은 맥과 윈도우가 다르고 창 밖은 찍지 못한다. 그래서 화면을 그리는 함수로 사본을 만들어, HTML에는 그대로 담고 그림은 거기에서 자리와 색을 읽어 그린다.
    색, 글꼴, 모서리는 스킨을 그대로 따른다. 그림에는 벽의 무늬를 %로 적은 타원 그러데이션과 위아래 그러데이션만,
    그림자를 상자보다 커지지 않는 것만 그릴 수 있다. */
 const EDGE = 48;
@@ -35,12 +35,16 @@ const EDGE = 48;
 function openStage() {
   const b = bounds(), el = make('div', 'world'), boxes = [];
   Object.assign(el.style, { visibility: 'hidden', transform: `translate(${EDGE - b.x}px,${EDGE - b.y}px)` });
-  const copy = (id, from, node) => {
-    const c = from.cloneNode(true), p = pos.get(id);
-    c.removeAttribute('id'); place(c, p); c.style.height = p.h + 'px'; el.append(c); boxes.push({ el: c, p, ...node });
-  };
-  if (isMap()) { const lines = linksEl.cloneNode(true); lines.removeAttribute('id'); el.append(lines); copy('root', $('root'), { root: true }); }
-  for (const g of state.groups) { copy(g.id, els.get(g.id), { g }); for (const i of g.items) copy(i.id, els.get(i.id), { g, i }); }
+  const put = (c, p, box) => { place(c, p); c.style.height = p.h + 'px'; el.append(c); boxes.push({ el: c, p, ...box }); };
+  if (isMap()) {
+    const lines = linksEl.cloneNode(true); lines.removeAttribute('id'); el.append(lines);
+    const root = $('root').cloneNode(true); root.removeAttribute('id'); put(root, pos.get('root'), { root: true });
+  }
+  for (const box of shown) {
+    const c = box.i ? makeItem(box.i) : makeGroup(box.g);
+    dress(c, box); if (!box.more) c.querySelector('.more').remove();
+    put(c, pos.get(box.id), box);
+  }
   board.append(el);
   return { el, boxes, w: b.w + EDGE * 2, h: b.h + EDGE * 2, left: EDGE - b.x, top: EDGE - b.y };
 }
@@ -135,9 +139,10 @@ function paint(s, k, part) {
   ctx.translate(s.left, s.top);
   const pen = { ctx, k, at: r => ({ x: r.left - o.left, y: r.top - o.top, w: r.width, h: r.height }) };
   s.el.querySelectorAll('.links path').forEach(p => paintShape(ctx, p));
-  for (const { el, root, i } of s.boxes) {
+  for (const { el, root, i, more } of s.boxes) {
     paintBox(pen, el);
     if (root) { paintText(pen, el); continue; }
+    if (more) { const count = el.querySelector('.more'); paintBox(pen, count); paintText(pen, count); }
     if (!i) { paintText(pen, el.querySelector('.g-title')); continue; }
     const badge = el.querySelector('.ai');
     paintIcon(pen, el.querySelector('.kind')); paintText(pen, el.querySelector('.txt'));

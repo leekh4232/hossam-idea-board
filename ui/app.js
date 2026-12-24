@@ -186,7 +186,12 @@ function titleWidth(text, big) {
 
 /* ---------- 배치 ---------- */
 const hit = (a, b) => a.x < b.x + b.w + GAP && b.x < a.x + a.w + GAP && a.y < b.y + b.h + GAP && b.y < a.y + a.h + GAP;
+// 지금 보기에 그릴 상자 { id, g, i, kids, more }. 그리기, 끌기, 키보드, 내보내기가 함께 쓴다.
+// i: 글. 그룹의 상자에는 없다. kids: 하위가 있으면 true. more: 보이지 않는 하위 글의 개수.
+let shown = [];
+const boxOf = id => shown.find(b => b.id === id);
 function layoutNotes(fixed) {
+  shown = [];
   for (const g of state.groups) { g.w = W; g.h = Math.max(112, HEAD + 14 + g.items.reduce((s, i) => s + sizeOf(i, false).h + 2, 0)); }
   const cols = Math.min(5, Math.max(3, Math.floor((board.clientWidth - leftPad() - 60) / (W + GAP))));
   const placed = [];
@@ -206,37 +211,62 @@ function layoutNotes(fixed) {
   for (const g of state.groups) {
     pos.set(g.id, { x: g.x, y: g.y, w: g.w, h: g.h });
     let y = g.y + HEAD;
-    for (const i of g.items) { const h = sizeOf(i, false).h; pos.set(i.id, { x: g.x + 8, y, w: ITEM_W, h }); y += h + 2; }
+    shown.push({ id: g.id, g, kids: true, more: 0 });
+    for (const i of g.items) {
+      shown.push({ id: i.id, g, i, kids: false, more: 0 });
+      const h = sizeOf(i, false).h; pos.set(i.id, { x: g.x + 8, y, w: ITEM_W, h }); y += h + 2; }
   }
 }
 const mapLinks = [], zones = new Map();  // zones: 마인드맵에서 그룹마다 글을 받는 자리
+const REACH = 46, BADGE = 44;  // 상위와 하위 사이의 가로 간격, 접힌 개수를 적을 자리
+// 그룹에서 펼쳐진 글과 그 크기. below는 바로 아래 하위의 높이를 더한 값, span은 하위까지 차지하는 높이다.
+// 뒤에서 앞으로 한 번만 더하므로 아주 깊은 가지도 멈추지 않는다.
+function planOf(g) {
+  const list = [], under = [];
+  for (let n = 0; n < g.items.length && !g.folded;) {
+    const i = g.items[n], end = endOf(g.items, n), kids = end - n - 1;
+    list.push({ id: i.id, g, i, kids: kids > 0, more: i.folded ? kids : 0, ...sizeOf(i, true) });
+    n = i.folded ? end : n + 1;
+  }
+  for (const b of [...list].reverse()) {
+    const d = b.i.depth;
+    b.below = (under[d + 1] || 0) - 8; under[d + 1] = 0;
+    b.span = Math.max(b.h, b.below); under[d] = (under[d] || 0) + b.span + 8;
+  }
+  const below = (under[0] || 0) - 8;
+  return { list, below, h: Math.max(38, below) };
+}
 function layoutMap() {
-  mapLinks.length = 0;
+  mapLinks.length = 0; shown = [];
   const rw = titleWidth(state.title, true) + 48;
   pos.set('root', { x: -rw / 2, y: -26, w: rw, h: 52 });
-  const need = g => Math.max(38, g.items.reduce((s, i) => s + sizeOf(i, true).h + 8, -8));
+  const plans = new Map(state.groups.map(g => [g, planOf(g)])), need = g => plans.get(g).h;
   const load = { '-1': 0, 1: 0 };
   for (const g of state.groups) if (g.side) load[g.side] += need(g) + 34;
   for (const g of state.groups) if (!g.side) { g.side = load[1] <= load[-1] ? 1 : -1; load[g.side] += need(g) + 34; }
   for (const side of [1, -1]) {
-    const list = state.groups.filter(g => g.side === side);
-    let y = -(list.reduce((s, g) => s + need(g) + 34, -34)) / 2;
-    for (const g of list) {
-      const h = need(g), pw = titleWidth(g.name) + 38, cy = y + h / 2, near = rw / 2 + 84;
-      const p = { x: side > 0 ? near : -near - pw, y: cy - 19, w: pw, h: 38 };
-      pos.set(g.id, p);
-      const color = 'c' + g.color, cx = side * rw / 2;
-      mapLinks.push({ id: g.id, color, main: true, a: [cx, 0], b: [side * near, cy] });
-      const leaves = g.items.reduce((s, i) => s + sizeOf(i, true).h + 8, -8);
-      let ly = cy - leaves / 2, far = side * (near + pw);
-      for (const i of g.items) {
-        const m = sizeOf(i, true), lx = side * (near + pw + 46);
-        pos.set(i.id, { x: side > 0 ? lx : lx - m.w, y: ly, w: m.w, h: m.h });
-        mapLinks.push({ id: i.id, color, a: [side * (near + pw), cy], b: [lx, ly + m.h / 2] });
-        far = side * Math.max(Math.abs(far), near + pw + 46 + m.w); ly += m.h + 8;
+    const groups = state.groups.filter(g => g.side === side);
+    let y = -(groups.reduce((s, g) => s + need(g) + 34, -34)) / 2;
+    for (const g of groups) {
+      const { list, below, h } = plans.get(g), pw = titleWidth(g.name) + 38, cy = y + h / 2, near = rw / 2 + 84;
+      // 가로 자리는 가운데에서 떨어진 거리로 셈하고, 왼쪽 가지는 뒤집어 놓는다.
+      const flip = (from, to) => side > 0 ? from : -to;
+      const more = g.folded ? g.items.length : 0, color = 'c' + g.color;
+      shown.push({ id: g.id, g, kids: true, more }, ...list);
+      pos.set(g.id, { x: flip(near, near + pw), y: cy - 19, w: pw, h: 38 });
+      mapLinks.push({ id: g.id, color, main: true, a: [side * rw / 2, 0], b: [side * near, cy] });
+      // 단계마다: 상위의 바깥쪽 끝, 상위의 가운데, 다음 하위가 놓일 높이
+      const edge = [near + pw], mid = [cy], top = [cy - below / 2];
+      let far = near + pw + (more ? BADGE : 0);
+      for (const b of list) {
+        const d = b.i.depth, from = edge[d] + REACH, to = from + b.w, center = top[d] + b.span / 2;
+        pos.set(b.id, { x: flip(from, to), y: center - b.h / 2, w: b.w, h: b.h });
+        mapLinks.push({ id: b.id, color, a: [side * edge[d], mid[d]], b: [side * from, center] });
+        top[d] += b.span + 8;
+        edge[d + 1] = to; mid[d + 1] = center; top[d + 1] = center - b.below / 2;
+        far = Math.max(far, to + (b.more ? BADGE : 0));
       }
-      const x1 = side > 0 ? near : far, x2 = side > 0 ? far : -near;
-      zones.set(g.id, { x: x1 - 14, y: y - 14, w: x2 - x1 + 28, h: h + 28 });
+      zones.set(g.id, { x: flip(near, far) - 14, y: y - 14, w: far - near + 28, h: h + 28 });
       y += h + 34;
     }
   }
@@ -248,49 +278,53 @@ function place(el, p) { el.style.transform = `translate(${p.x}px,${p.y}px)`; el.
 function makeGroup(g) {
   const el = document.createElement('div');
   el.dataset.g = g.id;
-  el.innerHTML = '<div class="g-title" tabindex="0" role="button"></div><button class="g-act" title="그룹 풀고 미분류로 보내기" aria-label="그룹 풀기">' + X + '</button>';
+  el.innerHTML = '<div class="g-title" tabindex="0" role="button"></div><button class="g-act" title="그룹 풀고 미분류로 보내기" aria-label="그룹 풀기">' + X + '</button><button class="more" tabindex="-1"></button>';
   return el;
 }
 function makeItem(i) {
   const el = document.createElement('div');
   el.dataset.i = i.id; el.tabIndex = 0;
-  el.innerHTML = '<svg class="ic kind" viewBox="0 0 16 16" aria-hidden="true"></svg><span class="txt"></span><button class="ai"></button><button class="del" title="지우기" aria-label="지우기" tabindex="-1">' + X + '</button>';
+  el.innerHTML = '<svg class="ic kind" viewBox="0 0 16 16" aria-hidden="true"></svg><span class="txt"></span><button class="ai"></button><button class="del" title="지우기" aria-label="지우기" tabindex="-1">' + X + '</button><button class="more" tabindex="-1"></button>';
   return el;
+}
+// 상자 하나의 모양과 글. 내보내기(export.js)도 이것으로 사본을 만든다.
+function dress(el, { g, i, kids, more }) {
+  const map = isMap(), fold = el.querySelector('.more');
+  el.className = `${i ? 'item' : 'group'} c${g.color}${map ? i ? ' leaf' : ' pill' : ''}${map && g.side < 0 ? ' left' : ''}`;
+  fold.hidden = !map || !kids; fold.classList.toggle('on', more > 0); fold.textContent = more ? `+${more}` : '−';
+  fold.title = more ? `접힌 글 ${more}개 펼치기` : '하위 접기'; fold.setAttribute('aria-label', fold.title);
+  const hiding = more ? `, 접힌 하위 ${more}개` : '';
+  if (!i) {
+    const t = el.firstChild;
+    if (t.contentEditable !== 'plaintext-only') t.textContent = g.name;
+    return t.setAttribute('aria-label', `그룹 이름 ${g.name}${hiding}, 눌러서 바꾸기`);
+  }
+  const kind = kindOf(i.text), [icon, text, badge] = el.children;
+  icon.innerHTML = KIND[kind];
+  if (text.contentEditable !== 'plaintext-only') text.textContent = i.text;
+  badge.textContent = badgeOf(i); badge.hidden = !badge.textContent;
+  badge.title = i.imported ? `가져온 대화 「${i.imported.name}」의 ${i.imported.places.join(', ')}. 누르면 원문을 보여 줌` : 'AI가 정리한 글. 누르면 어느 답에서 나왔는지 보여 줌';
+  el.setAttribute('aria-label', `${kind}${i.imported ? `, 가져온 대화의 ${badge.textContent}` : i.ai ? ', AI가 정리한 글' : ''}${map ? `, ${i.depth + 1}단계` : ''}${hiding}: ${i.text}`);
 }
 // from: 미분류에서 날아올 글의 처음 자리. fixed: 방금 놓아서 자리를 지킬 그룹.
 function render({ from, fixed } = {}) {
   const map = isMap(), live = new Set();
   layoutNotes(fixed); if (map) layoutMap();
-  state.groups.forEach((g, n) => {
-    live.add(g.id);
-    let el = els.get(g.id); const fresh = !el;
-    if (fresh) { el = makeGroup(g); els.set(g.id, el); world.append(el); }
-    el.className = `group c${g.color}${map ? ' pill' : ''}`;
-    const t = el.firstChild;
-    if (t.contentEditable !== 'plaintext-only') t.textContent = g.name;
-    t.setAttribute('aria-label', `그룹 이름 ${g.name}, 눌러서 바꾸기`);
-    el.style.zIndex = n * 2 + 1;
-    const p = pos.get(g.id);
-    if (fresh) { el.style.transition = 'none'; el.style.opacity = 0; }
-    place(el, p); el.style.height = p.h + 'px';
-    if (fresh) { void el.offsetWidth; el.style.transition = ''; el.style.opacity = 1; }
-    for (const i of g.items) {
-      live.add(i.id);
-      let it = els.get(i.id); const born = !it;
-      if (born) { it = makeItem(i); els.set(i.id, it); world.append(it); }
-      it.className = `item c${g.color}${map ? ' leaf' : ''}`;
-      const kind = kindOf(i.text);
-      it.firstChild.innerHTML = KIND[kind];
-      if (it.children[1].contentEditable !== 'plaintext-only') it.children[1].textContent = i.text;
-      const badge = it.children[2]; badge.textContent = badgeOf(i); badge.hidden = !badge.textContent;
-      badge.title = i.imported ? `가져온 대화 「${i.imported.name}」의 ${i.imported.places.join(', ')}. 누르면 원문을 보여 줌` : 'AI가 정리한 글. 누르면 어느 답에서 나왔는지 보여 줌';
-      it.setAttribute('aria-label', `${kind}${i.imported ? `, 가져온 대화의 ${badge.textContent}` : i.ai ? ', AI가 정리한 글' : ''}: ${i.text}`);
-      it.style.zIndex = n * 2 + 2;
-      const start = from && from.get(i.id);
-      if (born && start) { it.style.transition = 'none'; place(it, { ...pos.get(i.id), ...start }); void it.offsetWidth; it.style.transition = ''; }
-      place(it, pos.get(i.id));
+  for (const box of shown) {
+    const { id, g, i } = box, p = pos.get(id);
+    live.add(id);
+    let el = els.get(id); const born = !el;
+    if (born) { el = i ? makeItem(i) : makeGroup(g); els.set(id, el); world.append(el); }
+    dress(el, box);
+    el.style.zIndex = state.groups.indexOf(g) * 2 + (i ? 2 : 1);
+    if (born) {
+      const start = from && from.get(id);
+      el.style.transition = 'none';
+      if (start) place(el, { ...p, ...start }); else { place(el, p); el.style.opacity = 0; }
+      void el.offsetWidth; el.style.transition = ''; el.style.opacity = '';
     }
-  });
+    place(el, p); if (!i) el.style.height = p.h + 'px';
+  }
   for (const [id, el] of els) if (!live.has(id)) { el.remove(); els.delete(id); }
   if (map) { $('root').textContent = state.title; place($('root'), pos.get('root')); drawLinks(); }
   if (document.activeElement !== $('title')) $('title').value = state.title;
@@ -489,7 +523,8 @@ async function regroup() {
 let drag = null;
 const mark = Object.assign(document.createElement('div'), { className: 'mark', hidden: true });
 const ghost = Object.assign(document.createElement('div'), { className: 'ghost', hidden: true, textContent: '여기에 놓으면 새 그룹' });
-world.append(mark, ghost);
+const tip = Object.assign(document.createElement('div'), { className: 'tip', hidden: true });
+world.append(mark, ghost, tip);
 const inside = (r, p, pad = 0) => p.x >= r.x - pad && p.x <= r.x + r.w + pad && p.y >= r.y - pad && p.y <= r.y + r.h + pad;
 board.addEventListener('pointerdown', e => {
   if (e.button || e.target.closest('button,[contenteditable=plaintext-only]')) return;
@@ -503,70 +538,120 @@ board.addEventListener('pointermove', e => {
   const mx = e.clientX - drag.sx, my = e.clientY - drag.sy;
   if (!drag.on) { if (Math.hypot(mx, my) < 5) return; startDrag(); }
   if (drag.type === 'pan') { view.x = drag.vx + mx; view.y = drag.vy + my; return applyView(); }
-  if (drag.type === 'group') {
-    for (const id of drag.ids) { const p = pos.get(id); els.get(id).style.transform = `translate(${p.x + mx / view.k}px,${p.y + my / view.k}px)`; }
-    return;
-  }
-  const w = toWorld(e.clientX, e.clientY);
-  drag.el.style.transform = `translate(${w.x - drag.dx}px,${w.y - drag.dy}px)`;
-  aimDrop(e, w);
+  for (const id of drag.ids) { const p = pos.get(id); els.get(id).style.transform = `translate(${p.x + mx / view.k}px,${p.y + my / view.k}px)`; }
+  if (drag.type === 'item' || isMap()) aimDrop(e, toWorld(e.clientX, e.clientY));
 });
 function startDrag() {
   drag.on = true; board.setPointerCapture(drag.id);
   if (drag.type === 'pan') return board.classList.add('pan');
-  drag.el.classList.add('drag');
-  if (drag.type === 'item') { renderDock(); drag.el.style.zIndex = 9999; return hideLink(drag.el.dataset.i); }
-  const g = state.groups.find(o => o.id === drag.el.dataset.g);
-  drag.ids = [g.id, ...g.items.map(i => i.id)];
-  drag.ids.forEach((id, n) => { const el = els.get(id); el.classList.add('drag'); el.style.zIndex = 9990 + (n ? 1 : 0); hideLink(id); });
+  const { g, i } = boxOf(drag.el.dataset.i || drag.el.dataset.g), n = i ? atOf(g.items, i.id) : 0;
+  const branch = new Set((i ? g.items.slice(n, endOf(g.items, n)) : [g, ...g.items]).map(o => o.id));
+  drag.g = g; drag.ids = new Set(shown.filter(b => branch.has(b.id)).map(b => b.id));
+  for (const id of drag.ids) { const el = els.get(id); el.classList.add('drag'); el.style.zIndex = el.dataset.g ? 9990 : 9991; hideLink(id); }
+  if (i) renderDock();
 }
 // 끄는 동안 선을 감춘다. 다시 그리면 돌아온다.
 function hideLink(id) { const p = paths.get(id); if (p) p.classList.add('off'); }
 // 놓을 곳을 정하고 표시한다.
 function aimDrop(e, w) {
-  const id = drag.el.dataset.i, under = document.elementFromPoint(e.clientX, e.clientY);
-  drag.to = null; drag.back = !!(under && under.closest('.dock')); drag.out = !(under && under.closest('.board,.dock'));
-  const g = !drag.back && !drag.out && state.groups.find(o => inside(zoneOf(o), w, isMap() ? 0 : 6));
-  for (const o of state.groups) els.get(o.id).classList.toggle('over', o === g);
+  const item = drag.type === 'item', under = document.elementFromPoint(e.clientX, e.clientY);
+  drag.back = item && !!(under && under.closest('.dock')); drag.out = !(under && under.closest('.board,.dock'));
+  const g = !drag.back && !drag.out && state.groups.find(o => (item || o !== drag.g) && inside(zoneOf(o), w, isMap() ? 0 : 6));
+  drag.to = g ? spotIn(g, w) : null;
+  showSpot(drag.to);
   $('dock').classList.toggle('over', drag.back);
-  mark.hidden = !g; ghost.hidden = !!g || drag.back || drag.out;
-  if (g) {
-    const rest = g.items.filter(i => i.id !== id), n = rest.filter(i => { const p = pos.get(i.id); return p.y + p.h / 2 < w.y; }).length;
-    drag.to = { g, n };
-    const near = rest[n] ? pos.get(rest[n].id) : null, last = rest.length ? pos.get(rest[rest.length - 1].id) : null, gp = pos.get(g.id);
-    const y = near ? near.y - (isMap() ? 5 : 2) : last ? last.y + last.h + (isMap() ? 2 : 0) : gp.y + (isMap() ? gp.h + 4 : HEAD);
-    const r = near || last || { x: gp.x + 8, w: gp.w - 16 };
-    mark.className = 'mark c' + g.color; place(mark, { x: r.x, y, w: r.w }); mark.style.zIndex = 9998;
-  } else if (!ghost.hidden) { place(ghost, { x: w.x - drag.dx - 8, y: w.y - drag.dy - HEAD, w: W }); ghost.style.height = '132px'; }
+  ghost.hidden = !item || !!drag.to || drag.back || drag.out;
+  if (!ghost.hidden) { place(ghost, { x: w.x - drag.dx - 8, y: w.y - drag.dy - HEAD, w: W }); ghost.style.height = '132px'; }
+}
+// 놓을 자리 { g, id, how }. how가 in이면 id의 마지막 하위, before와 after면 id의 앞과 뒤다. id가 없으면 그룹의 맨 끝이다.
+// 마인드맵에서는 상자 높이의 가운데 절반이 하위로 들어가는 자리다. 그룹은 그 자리에만 들어가고, 나머지에서는 차례만 바꾼다.
+function spotIn(g, w) {
+  const boxes = shown.filter(b => b.g === g && b.i && !drag.ids.has(b.id));
+  if (isMap()) {
+    const middle = id => { const r = pos.get(id); return inside(r, w) && Math.abs(w.y - r.y - r.h / 2) <= r.h / 4; };
+    if (middle(g.id)) return { g, how: 'in' };
+    const on = boxes.find(b => middle(b.id));
+    if (on) return { g, id: on.id, how: 'in' };
+    if (drag.type === 'group') return null;
+  }
+  if (!boxes.length) return { g, how: 'in' };
+  const away = ({ id }) => { const r = pos.get(id); return Math.hypot(Math.max(r.x - w.x, 0, w.x - r.x - r.w), Math.max(r.y - w.y, 0, w.y - r.y - r.h)); };
+  const { id } = boxes.reduce((a, b) => away(b) < away(a) ? b : a), r = pos.get(id);
+  return { g, id, how: w.y < r.y + r.h / 2 ? 'before' : 'after' };
+}
+const whereOf = ({ g, id, how }) => id ? `「${short(findNote(id).text)}」의 ${{ in: '하위로', before: '앞으로', after: '뒤로' }[how]}` : `「${short(g.name)}」 그룹의 끝으로`;
+function showSpot(to) {
+  const target = to && (to.id || to.g.id), into = !!to && to.how === 'in', r = to && pos.get(target);
+  for (const [id, el] of els) { el.classList.toggle('over', !!to && id === to.g.id); el.classList.toggle('into', into && isMap() && id === target); }
+  mark.hidden = !to || into; tip.hidden = !into || !isMap();
+  if (!mark.hidden) {
+    const y = to.how === 'before' ? r.y - (isMap() ? 5 : 2) : r.y + r.h + (isMap() ? 2 : 0);
+    mark.className = 'mark c' + to.g.color; place(mark, { x: r.x, y, w: r.w }); mark.style.zIndex = 9998;
+  }
+  if (!tip.hidden) { tip.textContent = whereOf(to); tip.style.transform = `translate(${r.x}px,${r.y - 34}px)`; }
 }
 function endDrag(e, cancel) {
   if (!drag) return;
   const d = drag; drag = null;
-  board.classList.remove('pan'); mark.hidden = ghost.hidden = true; $('dock').classList.remove('over');
-  for (const o of state.groups) { const el = els.get(o.id); if (el) el.classList.remove('over'); }
+  board.classList.remove('pan'); ghost.hidden = true; $('dock').classList.remove('over'); showSpot(null);
   if (!d.on) { if (!cancel && d.type === 'group' && d.title) editTitle(d.el); return; }
   if (d.type === 'pan') return;
-  if (cancel || d.out) return render();
+  // 끄는 동안 되돌렸거나 지워 없어진 것은 놓지 않는다.
+  if (cancel || d.out || !state.groups.includes(d.g)) return render();
   const w = toWorld(e.clientX, e.clientY);
   if (d.type === 'group') {
-    const g = state.groups.find(o => o.id === d.el.dataset.g); if (!g) return render();
+    if (d.to) return moveGroup(d.g, d.to);
     save();
-    if (isMap()) { state.groups.splice(state.groups.indexOf(g), 1); insertBySide(g, w); return render(); }
-    g.x += (e.clientX - d.sx) / view.k; g.y += (e.clientY - d.sy) / view.k; return render({ fixed: g });
+    if (isMap()) { state.groups.splice(state.groups.indexOf(d.g), 1); insertBySide(d.g, w); return render(); }
+    d.g.x += (e.clientX - d.sx) / view.k; d.g.y += (e.clientY - d.sy) / view.k; return render({ fixed: d.g });
   }
-  const id = d.el.dataset.i, old = groupOf(id); if (!old) return render();
+  const { i } = d.el.dataset;
+  if (d.to) return moveItem(i, d.to, isMap() && d.to.how === 'in');
   save();
-  const branch = cut(old.items, id), [item] = branch; let fixed = null;
-  if (d.back) sendBack(branch);
-  else if (d.to) { graft(d.to.g.items, d.to.n, branch, 0); if (d.to.g !== old) item.pinned = true; }
+  const branch = cut(d.g.items, i); let fixed = null, loosened = '';
+  if (d.back) loosened = sendBack(branch);
   else {
-    item.pinned = true;
-    const g = newGroup(nameFor(item)); graft(g.items, 0, branch, 0);
+    const g = toGroup(branch);
     if (isMap()) insertBySide(g, w);
     else { g.x = w.x - d.dx - 8; g.y = w.y - d.dy - HEAD; state.groups.push(g); fixed = g; }
   }
-  state.groups = state.groups.filter(g => g.items.length);
-  render({ fixed }); if (d.back) schedule();
+  dropEmpty(); render({ fixed }); if (d.back) schedule();
+  if (loosened) say('하위까지 미분류로 보냈습니다' + loosened);
+}
+const dropEmpty = () => { state.groups = state.groups.filter(g => g.items.length); };
+function plant(branch, { g: { items }, id, how }) {
+  if (!id) return graft(items, items.length, branch, 0);
+  const n = atOf(items, id);
+  graft(items, how === 'before' ? n : endOf(items, n), branch, items[n].depth + (how === 'in' ? 1 : 0));
+}
+// 글을 하위까지 옮긴다. 제자리이면 되돌리기에 남기지 않는다.
+function moveItem(id, to, tell) {
+  const shapeOf = () => JSON.stringify(state.groups.map(g => [g.id, g.items.map(i => [i.id, i.depth])])), before = shapeOf();
+  save();
+  const old = groupOf(id), branch = cut(old.items, id), said = `「${short(branch[0].text)}」 글을 ${whereOf(to)} 옮겼습니다`;
+  plant(branch, to); if (to.g !== old) branch[0].pinned = true;
+  dropEmpty();
+  if (shapeOf() === before) { history.pop(); return render(); }
+  render(); if (tell) say(said + '. 되돌리기로 되살릴 수 있습니다', 5000);
+}
+// 그룹을 다른 글의 하위로 넣으면 이름이 글이 된다. 이름을 지은 쪽을 적어 두어, 빈 곳에 놓으면 다시 그룹이 된다.
+function moveGroup(g, to) {
+  save();
+  const top = { ...newItem(g.name), ai: !g.human, folded: g.folded, named_by: g.human ? 'human' : 'ai' };
+  for (const i of g.items) i.depth++;
+  state.groups.splice(state.groups.indexOf(g), 1);
+  plant([top, ...g.items], to);
+  render(); say(`「${short(g.name)}」 그룹을 ${whereOf(to)} 옮겼습니다. 되돌리기로 되살릴 수 있습니다`, 5000);
+}
+function toGroup(branch) {
+  const [top, ...under] = branch;
+  if (top.named_by && under.length) {
+    for (const i of under) i.depth -= top.depth + 1;
+    return newGroup(top.text, { human: top.named_by === 'human', folded: !!top.folded, items: under });
+  }
+  top.pinned = true;
+  const g = newGroup(nameFor(top)); graft(g.items, 0, branch, 0);
+  return g;
 }
 // 마인드맵에서 놓은 자리에 맞춰 그룹의 쪽과 차례를 정한다.
 function insertBySide(g, p) {
@@ -623,6 +708,8 @@ board.addEventListener('dblclick', e => { const it = e.target.closest('.item'); 
 board.addEventListener('click', e => {
   const del = e.target.closest('.del'), act = e.target.closest('.g-act');
   if (e.target.closest('.ai')) toSource(e.target.closest('.item').dataset.i);
+  const more = e.target.closest('.more');
+  if (more) { const { i, g } = more.parentElement.dataset; toggleFold(boxOf(i || g)); }
   if (del) removeItem(del.parentElement.dataset.i);
   if (act) {
     save(); const g = state.groups.find(o => o.id === act.parentElement.dataset.g);
@@ -636,7 +723,38 @@ board.addEventListener('keydown', e => {
   if (e.key === 'Enter' && it && e.target === it) { e.preventDefault(); editItem(it); }
   if ((e.key === 'Delete' || e.key === 'Backspace') && it && e.target === it) { e.preventDefault(); removeItem(it.dataset.i); focusInput(); }
   if (e.key === 'Enter' && t) { e.preventDefault(); editTitle(t.parentElement); }
+  const box = !e.metaKey && !e.ctrlKey && !e.shiftKey && (it ? e.target === it && boxOf(it.dataset.i) : t && boxOf(t.parentElement.dataset.g));
+  if (box && e.key.startsWith('Arrow')) { e.preventDefault(); if (e.altKey) nudge(box, e.key); else walk(box, e.key); }
 });
+
+/* ---------- 접기와 화살표 ---------- */
+// 접고 펴는 일은 저장하되 되돌리기에는 남기지 않는다.
+function toggleFold({ g, i }) { const node = i || g; node.folded = !node.folded; render(); }
+function focusBox(id) { const el = els.get(id); if (el) { (el.dataset.g ? el.firstChild : el).focus({ preventScroll: true }); showBox(id); } }
+// 가운데 주제에서 멀어지는 쪽이 하위다.
+const isOuter = (key, g) => key === (isMap() && g.side < 0 ? 'ArrowLeft' : 'ArrowRight');
+function walk(box, key) {
+  const { id, g, i, kids, more } = box, line = shown.filter(b => !isMap() || b.g.side === g.side), at = line.indexOf(box);
+  if (key === 'ArrowUp' || key === 'ArrowDown') { const next = line[at + (key === 'ArrowUp' ? -1 : 1)]; if (next) focusBox(next.id); return; }
+  if (!isMap()) return;
+  if (isOuter(key, g)) { if (more) toggleFold(box); else if (kids) focusBox(line[at + 1].id); return; }
+  if (kids && !more) return toggleFold(box);
+  if (i) focusBox((parentOf(g.items, atOf(g.items, id)) || g).id);
+}
+// Alt와 화살표로 가지를 옮긴다.
+function nudge({ g, i }, key) {
+  if (!i) return;
+  const { items } = g, n = atOf(items, i.id), next = items[endOf(items, n)], up = parentOf(items, n);
+  let p = n - 1; while (p >= 0 && items[p].depth > i.depth) p--;
+  const before = p >= 0 && items[p].depth === i.depth ? items[p] : null;
+  const to = key === 'ArrowUp' ? before && { id: before.id, how: 'before' }
+    : key === 'ArrowDown' ? next && next.depth === i.depth && { id: next.id, how: 'after' }
+    : isOuter(key, g) ? before && { id: before.id, how: 'in' }
+    : up && { id: up.id, how: 'after' };
+  if (!to) return;
+  if (to.how === 'in') before.folded = false;  // 옮긴 글이 접힌 가지 안으로 사라지지 않게 한다
+  moveItem(i.id, { g, ...to }, true); showBox(i.id);
+}
 
 /* ---------- 입력과 막대 ---------- */
 inp.addEventListener('keydown', e => {
@@ -959,16 +1077,29 @@ function renderNow() {
   $('now').replaceWith(box);
 }
 const flash = (el, gap) => el.animate(['currentColor', 'transparent'].map(color => ({ outline: `3px solid ${color}`, outlineOffset: `${gap}px` })), 1600);
-function locate(id) {
-  if (!groupOf(id)) return;
+// 화면 밖에 있으면 보이게 한다.
+function showBox(id) {
   const p = pos.get(id), x = p.x * view.k + view.x, y = p.y * view.k + view.y;
   if (x < leftPad() || y < 0 || x + p.w * view.k > board.clientWidth || y + p.h * view.k > board.clientHeight) fit();
+}
+// 접힌 가지 안의 글이면 그 글까지의 상위만 편다.
+function reveal(id) {
+  if (!isMap() || boxOf(id)) return;
+  const g = groupOf(id);
+  g.folded = false;
+  for (let up = parentOf(g.items, atOf(g.items, id)); up; up = parentOf(g.items, atOf(g.items, up.id))) up.folded = false;
+  render();
+}
+function locate(id) {
+  if (!groupOf(id)) return;
+  reveal(id); showBox(id);
   // 마인드맵의 글은 벽 위에 바로 놓여, 글자색 테두리가 어두운 벽에 묻히지 않게 안쪽에 그린다.
   flash(els.get(id), isMap() ? -3 : 4);
 }
 async function toSource(id) {
-  const { imported } = findNote(id);
+  const { imported, named_by } = findNote(id);
   if (imported) return showOrigin(imported);
+  if (named_by) return say('AI가 이름 지은 그룹을 다른 글의 하위로 옮긴 것입니다');
   if (!talk.turns.some(o => o.notes.some(n => n.id === id))) await loadEarlier(true);
   const t = talk.turns.find(o => o.notes.some(n => n.id === id));
   if (!t) return say('고치기 전의 답에서 나온 글이라 대화에 남아 있지 않습니다');

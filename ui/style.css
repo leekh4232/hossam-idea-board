@@ -109,6 +109,16 @@ button:disabled{cursor:default;opacity:.5}
 .root{display:grid;place-items:center;padding:0 24px;height:52px;border-radius:14px;background:var(--chrome);color:var(--chrome-ink);border:var(--edge-w) solid var(--edge);font-size:17px;font-weight:700;white-space:nowrap;pointer-events:none;opacity:0}
 [data-mode=map] .root{opacity:1}
 [data-skin=mono] .root{border-radius:0;background:#111;color:#fff}
+/* 접기 단추. 접힌 가지의 개수는 언제나, 접는 단추는 마우스나 초점이 갈 때만 보인다 */
+.more{position:absolute;left:calc(100% + 5px);top:50%;min-width:22px;height:22px;margin-top:-11px;padding:0 5px;border:1px solid var(--t);border-radius:11px;background:var(--c);color:var(--t);font-size:12px;line-height:20px;font-weight:700;text-align:center;white-space:nowrap;opacity:0}
+.left>.more{left:auto;right:calc(100% + 5px)}
+.more.on,:is(.item,.group):hover>.more,:is(.item,.group):focus-within>.more{opacity:1}
+.more:hover{background:var(--t);color:var(--c)}
+.drag>.more:not(.on){opacity:0}
+[data-skin=mono] .more{border-radius:0}
+.into{outline:3px solid var(--t);outline-offset:3px}
+[data-skin=chalk] .into{outline-color:var(--c)}
+.tip{position:absolute;left:0;top:0;z-index:9999;padding:3px 9px;border-radius:6px;background:var(--chrome);color:var(--chrome-ink);border:1px solid var(--chrome-line);font-size:13px;line-height:20px;white-space:nowrap;pointer-events:none}
 .mark{position:absolute;left:0;top:0;height:3px;border-radius:2px;background:var(--t);pointer-events:none}
 .ghost{position:absolute;left:0;top:0;display:grid;place-items:end center;padding-bottom:12px;border:2px dashed var(--wall-ink);border-radius:var(--radius);color:var(--wall-ink);font-size:13px;pointer-events:none;opacity:.75}
 /* 칠판은 벽이 어둡고 메모가 밝아, 벽 위의 표시는 메모 색으로, 메모 위의 초점은 글자색으로 그린다 */

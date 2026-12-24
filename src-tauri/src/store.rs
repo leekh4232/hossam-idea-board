@@ -177,7 +177,9 @@ impl Topic {
         let groups = self.groups.iter().flat_map(|group| {
             [&group.name].into_iter().chain(group.items.iter().map(|item| &item.text))
         });
-        let texts = groups.chain(self.pending.iter().map(|item| &item.text));
+        let turns = self.talk.iter().flat_map(|talk| &talk.turns);
+        let said = turns.flat_map(|turn| [&turn.ask.question, &turn.answer]);
+        let texts = groups.chain(self.pending.iter().map(|item| &item.text)).chain(said);
         texts.map(String::as_str).collect::<Vec<_>>().join("\n")
     }
 }
@@ -188,7 +190,7 @@ struct Summary {
     title: String,
     answers: usize,
     modified: u64,
-    /// 목록에서 찾을 때 쓸 그룹 이름과 글.
+    /// 목록에서 찾을 때 쓸 그룹 이름, 글, 대화의 질문과 답.
     text: String,
 }
 

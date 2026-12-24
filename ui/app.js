@@ -95,7 +95,12 @@ function persist() {
   if (text === lastSaved) return;
   lastSaved = text;
   // 앞의 저장이 끝난 뒤 저장해야 옛 내용이 새 내용을 덮지 않는다.
-  saving = saving.then(() => invoke('save_topic', { id, topic: data })).catch(e => { if (cur === id) lastSaved = ''; say(`저장하지 못했습니다. ${e}`, 15000); });
+  saving = saving.then(() => invoke('save_topic', { id, topic: data })).then(() => { if (cur === id) showSaved(true); }).catch(e => { if (cur === id) { lastSaved = ''; showSaved(false); } say(`저장하지 못했습니다. ${e}`, 15000); });
+}
+// ok: 저장했으면 true, 저장하지 못했으면 false, 아직 파일이 없는 새 주제이면 null
+function showSaved(ok) {
+  $('savedNote').hidden = ok === null;
+  $('savedNote').textContent = ok ? '대화와 보드를 저장했습니다. 나중에 왼쪽 위 「주제 목록」에서 이 주제를 고르면 이어 갈 수 있습니다.' : '저장하지 못했습니다. 더 적거나 고치면 다시 저장합니다. 그 전에 앱을 끄면 저장하지 못한 글이 사라집니다.';
 }
 function saveSettings() { invoke('save_settings', { settings: conf }).catch(e => say(`설정을 저장하지 못했습니다. ${e}`, 15000)); }
 
@@ -807,7 +812,7 @@ function renderNow() {
     row.append(...(limit ? [change, again] : [again, change]), button('btn', '질문 없이 바로 적기', () => setWay('write'))); box.append(row);
     if ((freshPast().length || talk.sourceFirst) && talk.queue.length && !openTurn()) row.append(button('btn', '미뤄 둔 질문으로 돌아가기', skipNew));
   } else {
-    if (resumed || now.reflect) box.append(make('p', '', resumed || now.reflect));
+    for (const text of [resumed, now.reflect]) if (text) box.append(make('p', '', text));
     box.append(make('h2', '', now.question), ...basisEls(now.material));
     if (hintsOpen) {
       const list = make('div', 'hints'); list.append(make('p', '', '가까운 것을 눌러 가져온 뒤 내 말로 고쳐 보세요. 가져오기만 해서는 보드에 붙지 않습니다.'));
@@ -954,13 +959,13 @@ function dateOf(millis) {
 const dayOf = millis => new Date(millis).toDateString() === new Date().toDateString() ? '오늘' : dateOf(millis);
 // 지금 주제를 다 저장했으면 true다. 저장하지 못한 채 다른 주제로 옮기면 쓴 글이 사라진다.
 async function saved() { persist(); await saving; return lastSaved !== ''; }
-async function openTopic(id, resumed = '') {
+async function openTopic({ id, modified }) {
   const mine = ++opening;
   closePops();
   if (id === cur || holdSheet() || !await saved()) return;
   let topic;
   try { topic = await invoke('load_topic', { id }); } catch (e) { return say(String(e), 15000); }
-  if (mine === opening) show(id, topic, resumed);
+  if (mine === opening) show(id, topic, modified);
 }
 async function newTopic() {
   const mine = ++opening;
@@ -968,7 +973,8 @@ async function newTopic() {
   if (holdSheet() || cur && !await saved()) return;
   if (mine === opening) { app.dataset.way = 'talk'; show(uid('b'), blank()); }
 }
-function show(id, topic, resumed = '') {
+// modified: 저장된 주제를 열 때 그 파일을 마지막으로 저장한 때. 새 주제이면 없다.
+function show(id, topic, modified = null) {
   if (cur) {
     if (drag) endDrag(null, true);
     stopTalk(); persist();
@@ -977,9 +983,9 @@ function show(id, topic, resumed = '') {
   clearTimeout(timer); clearTimeout(draftTimer);
   stopSearch(); picked.clear();
   failed = null; owed = hintsOpen = pastOpen = false; history = [];
-  cur = id; fromFile(topic); lastSaved = JSON.stringify(toFile());
+  cur = id; fromFile(topic); lastSaved = JSON.stringify(toFile()); showSaved(modified ? true : null);
   state.pending.forEach(i => tried.add(i.id));
-  if (talk.status === 'ask' && talk.turns.length) talk.resumed = resumed;
+  if (modified && talk.status === 'ask' && talk.turns.length) { const day = dayOf(modified); talk.resumed = `${day === '오늘' ? day : `${day}에`} 멈춘 질문에서 이어집니다.`; }
   render(); renderTalk(true); grow(); fit(false); focusInput(); findRelated(); showSources();
 }
 async function listTopics() {
@@ -995,7 +1001,7 @@ function renderTopics() {
   const w = $('boardFind').value.trim().toLowerCase(), list = shelf.filter(t => `${t.title}\n${t.text}`.toLowerCase().includes(w));
   if ($('boardSort').value === 'name') list.sort((a, b) => a.title.localeCompare(b.title, 'ko'));
   $('boards').replaceChildren(...list.map(t => {
-    const el = button('file', '', () => openTopic(t.id)), s = make('span'); el.setAttribute('aria-current', t.id === cur);
+    const el = button('file', '', () => openTopic(t)), s = make('span'); el.setAttribute('aria-current', t.id === cur);
     s.append(make('b', '', t.title), `답 ${t.answers}개, ${Date.now() - t.modified < 60000 ? '방금' : dayOf(t.modified)}`); el.append(s); return el;
   }));
   if (!list.length) $('boards').append(make('p', '', '찾는 말이 든 주제가 없습니다.'));
@@ -1057,8 +1063,7 @@ async function start() {
     last = topics[0]; notices.push(...problems);
   } catch (e) { notices.push(`주제 목록을 읽지 못했습니다. ${e}`); }
   if (last) {
-    const day = dayOf(last.modified);
-    try { show(last.id, await invoke('load_topic', { id: last.id }), `${day === '오늘' ? day : `${day}에`} 멈춘 질문에서 이어집니다.`); } catch (e) { notices.push(String(e)); }
+    try { show(last.id, await invoke('load_topic', { id: last.id }), last.modified); } catch (e) { notices.push(String(e)); }
   }
   if (!cur) show(uid('b'), blank());
   inp.disabled = ans.disabled = false;

@@ -45,7 +45,7 @@
     </section>
     <section class="now" id="now"></section>
     <div class="compose" id="compose"><div class="using" id="using" hidden></div><div class="using" id="usingSrc" hidden></div><div class="box"><textarea id="ans" rows="1" aria-label="답" spellcheck="false"></textarea><div class="row"><button class="btn" id="hint" aria-expanded="false">예시 보기</button><button class="btn" id="other">다른 질문</button><button class="btn" id="pastOpen">지난 작업</button><button class="btn main" id="send" disabled>답하기</button></div></div></div>
-    <div class="foot" id="foot"></div>
+    <div class="foot"><div id="savedNote" hidden></div><div id="foot"></div></div>
   </section>
 
   <div class="dock" id="dock">
@@ -55,7 +55,7 @@
 
   <section class="sheet" id="sheet" hidden tabindex="-1" aria-label="자료와 만들기"></section>
 
-  <aside class="pop" id="pop-boards" hidden aria-label="주제 목록"><h2>주제</h2><button class="small" id="newBoard">새 주제 시작</button><div class="sift"><input id="boardFind" aria-label="주제 찾기" placeholder="주제와 글에서 찾기" autocomplete="off" spellcheck="false"><select id="boardSort" aria-label="정렬"><option value="new">최근순</option><option value="name">이름순</option></select></div><div id="boards"></div></aside>
+  <aside class="pop" id="pop-boards" hidden aria-label="주제 목록"><h2>주제</h2><button class="small" id="newBoard">새 주제 시작</button><div class="sift"><input id="boardFind" aria-label="주제 찾기" placeholder="주제, 글, 대화에서 찾기" autocomplete="off" spellcheck="false"><select id="boardSort" aria-label="정렬"><option value="new">최근순</option><option value="name">이름순</option></select></div><div id="boards"></div></aside>
   <aside class="pop" id="pop-skin" hidden aria-label="스킨"><h2>스킨</h2><div class="skins" id="skins"></div></aside>
   <aside class="pop" id="pop-export" hidden aria-label="내보내기"><h2>내보내기</h2>
     <label class="opt"><input type="checkbox" id="withTalk"><span>대화도 함께 넣기<small>보드 뒤에 질문과 답을 차례로 붙임. MD와 HTML에만 적용</small></span></label>

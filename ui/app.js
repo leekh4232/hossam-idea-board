@@ -786,8 +786,7 @@ function removeItem(id) {
   const g = groupOf(id); if (!g) return;
   save();
   const under = cut(g.items, id).length - 1;
-  state.groups = state.groups.filter(o => o.items.length);
-  render(); say(`${under ? `하위 ${under}개와 함께 ` : ''}지웠습니다. 되돌리기로 살릴 수 있습니다`);
+  dropEmpty(); render(); say(`${under ? `하위 ${under}개와 함께 ` : ''}지웠습니다. 되돌리기로 살릴 수 있습니다`);
 }
 board.addEventListener('dblclick', e => { const it = e.target.closest('.item'); if (it && !e.target.closest('button')) editItem(it); });
 board.addEventListener('click', e => {
@@ -843,7 +842,8 @@ function nudge({ g, i }, key) {
   if (!to) return;
   if (isMap() && to.how === 'in') before.folded = false;  // 옮긴 글이 접힌 가지 안으로 사라지지 않게 한다
   moveItem(i.id, { g, ...to }, true);
-  if (boxOf(i.id)) showBox(i.id); else $('crumbs').lastChild.focus();  // 들어간 단계 밖으로 나갔다
+  // 포스트잇에서는 옮긴 글이 다른 단계로 가서 보이지 않을 수 있다. 받은 글이 보이면 그 글로, 아니면 지나온 길로 초점을 옮긴다.
+  if (boxOf(i.id)) showBox(i.id); else if (boxOf(to.id)) focusBox(to.id); else $('crumbs').lastChild.focus();
 }
 
 /* ---------- 입력과 막대 ---------- */

@@ -132,7 +132,7 @@ function levelHtml(level, links, floor) {
       link.href = `#${links.get(box.id)}`; link.setAttribute('aria-label', `${name}, 하위 글 보기`);
       over.append(cover(link, { x: r.left - o.left + s.left, y: r.top - o.top + s.top, w: r.width, h: r.height }));
     });
-    const trail = level && !isMap() ? trailTo({ g: s.boxes[0].g, i: allItems().find(i => i.id === level) }).slice(floor) : [];
+    const trail = level ? trailTo({ g: s.boxes[0].g, i: allItems().find(i => i.id === level) }).slice(floor) : [];
     if (trail.length > 1) {
       const way = make('nav', 'crumbs');
       way.append(...trail.flatMap((step, n) => {
@@ -334,7 +334,7 @@ function hiddenNote(kind) {
   const all = allItems().length, at = levelAt(), hidden = all - shown.filter(b => b.i).length;
   if (kind === 'html') {
     if (isMap()) return hidden && `접힌 글 ${hidden}개는 상세 보기에 담았습니다.`;
-    const outside = at ? all - (at.i ? endOf(at.g.items, atOf(at.g.items, at.i.id)) - atOf(at.g.items, at.i.id) - 1 : at.g.items.length) : 0;
+    const outside = at ? all - kidsOf(at.g, at.i).reduce((sum, kid) => sum + 1 + kid.count, 0) : 0;
     return outside && `지금 들어간 단계 밖의 글 ${outside}개는 넣지 않았습니다.`;
   }
   return hidden && `지금 화면에 보이지 않는 글 ${hidden}개는 그림에 없습니다. 마인드맵을 모두 펼쳐 내보내면 담깁니다.`;

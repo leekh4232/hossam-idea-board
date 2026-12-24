@@ -253,6 +253,7 @@ function layoutNotes(fixed) {
     for (const { id, h } of lines.get(g)) { pos.set(id, { x: g.x + 8, y, w: ITEM_W, h }); y += h + 2; }
   }
 }
+function layout(fixed) { layoutNotes(fixed); if (isMap()) layoutMap(); }
 const mapLinks = [], zones = new Map();  // zones: 마인드맵에서 그룹마다 글을 받는 자리
 const REACH = 46, BADGE = 44;  // 상위와 하위 사이의 가로 간격, 접힌 개수를 적을 자리
 // 그룹에서 펼쳐진 글과 그 크기. below는 바로 아래 하위의 높이를 더한 값, span은 하위까지 차지하는 높이다.
@@ -346,7 +347,7 @@ function dress(el, { g, i, kids, more, card, line }) {
 // from: 미분류에서 날아올 글의 처음 자리. fixed: 방금 놓아서 자리를 지킬 그룹.
 function render({ from, fixed } = {}) {
   const map = isMap(), live = new Set();
-  layoutNotes(fixed); if (map) layoutMap();
+  layout(fixed);
   for (const box of shown) {
     const { id, g, i, card } = box, p = pos.get(id);
     live.add(id);

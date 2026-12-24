@@ -17,7 +17,7 @@ function mdText(s) {
 const originOf = ({ imported }) => imported ? `가져온 대화의 ${SPOKEN[imported.who]}, ${imported.name}, ${imported.places.join(', ')}` : '';
 function toMd() {
   const blocks = [`# ${mdText(state.title)}`];
-  for (const { name, items } of sections()) blocks.push(`## ${mdText(name)}`, items.map(i => `- ${mdText(i.text)}${i.imported ? ` (${mdText(originOf(i))})` : ''}`).join('\n'));
+  for (const { name, items } of sections()) blocks.push(`## ${mdText(name)}`, items.map(i => `${'  '.repeat(i.depth)}- ${mdText(i.text)}${i.imported ? ` (${mdText(originOf(i))})` : ''}`).join('\n'));
   return blocks.join('\n\n') + '\n';
 }
 // 대화는 언제나 보드와 다른 파일에 적는다.
@@ -32,7 +32,13 @@ function toTalkMd() {
    그림자를 상자보다 커지지 않는 것만 그릴 수 있다. */
 const EDGE = 48;
 // 확대와 움직임, 마우스가 올라간 표시가 섞이지 않는 보이지 않는 사본. 다 쓰면 el을 지운다.
-function openStage() {
+// level은 포스트잇에서 들어간 자리다. 화면은 그대로 두고 배치만 잠시 바꿨다가 되돌린다.
+function openStage(level = entered) {
+  const back = entered;
+  entered = level; layout();
+  try { return copyBoard(); } finally { entered = back; layout(); }
+}
+function copyBoard() {
   const b = bounds(), el = make('div', 'world'), boxes = [];
   Object.assign(el.style, { visibility: 'hidden', transform: `translate(${EDGE - b.x}px,${EDGE - b.y}px)` });
   const put = (c, p, box) => { place(c, p); c.style.height = p.h + 'px'; el.append(c); boxes.push({ el: c, p, ...box }); };
@@ -61,6 +67,10 @@ body{display:block;overflow:auto}
 .app{display:block;width:max-content;min-width:100%}
 .board{min-width:100%;min-height:100vh;overflow:visible;cursor:default;touch-action:auto}
 .world *{cursor:default}
+.level{display:none}
+.level:target,.level.first{display:block}
+.level:target~.first{display:none}
+.crumbs a{flex:0 1 auto;min-width:0;max-width:200px;padding:0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:28px;color:inherit}
 .peek{position:absolute;padding:0;border:0;background:transparent}
 .detail{display:none;position:fixed;inset:16px 16px auto auto;z-index:1;width:min(380px,calc(100vw - 32px));height:auto;max-height:calc(100vh - 32px);margin:0;padding:18px 20px;overflow:auto;border:1px solid var(--chrome-line);border-radius:10px;background:var(--chrome);color:var(--chrome-ink);user-select:text;-webkit-user-select:text}
 .detail h2{margin:0 0 10px;font-size:17px;line-height:26px}
@@ -76,34 +86,73 @@ function freezeLines(el) {
   el.replaceChildren(...lines.flatMap(({ text }, n) => n ? [make('br'), text] : [text])); el.style.whiteSpace = 'nowrap';
 }
 // 상세 보기에 담는 것은 여기에 적은 것뿐이다. 대화, 자료의 원문, 앱 안의 번호를 넣지 않는다.
-function detailEl({ g, i }, id) {
-  const el = make('div', 'detail'), list = make('ul'), close = make('button', '', '닫기');
+// above: 담아도 되는 상위의 이름들. 접힌 가지이면 화면에 보이지 않는 하위까지 모두 적는다.
+function detailEl({ g, i, more }, id, above) {
+  const el = make('div', 'detail'), list = make('ul'), close = make('button', '', '닫기'), n = i ? atOf(g.items, i.id) : -1;
+  const under = isMap() && more ? g.items.slice(n + 1, i ? endOf(g.items, n) : g.items.length) : kidsOf(g, i).map(kid => kid.i);
   el.id = id; el.setAttribute('popover', '');
   close.type = 'button'; close.setAttribute('popovertarget', id); close.setAttribute('popovertargetaction', 'hide');
   el.append(make('h2', '', i ? i.text : g.name));
-  if (i) el.append(make('p', '', `「${g.name}」`), make('p', '', i.imported ? originOf(i) : i.ai ? 'AI가 정리한 글' : '직접 적은 글'));
-  else { list.append(...g.items.map(o => make('li', '', o.text))); el.append(list); }
+  if (above.length) el.append(make('p', '', above.join(' › ')));
+  if (i) el.append(make('p', '', i.imported ? originOf(i) : i.ai ? 'AI가 정리한 글' : '직접 적은 글'));
+  list.append(...under.map(o => { const li = make('li', '', o.text); li.style.marginLeft = `${(o.depth - under[0].depth) * 16}px`; return li; }));
+  if (under.length) el.append(list);
   el.append(close);
   return el;
 }
-function toHtml() {
-  const s = openStage(), over = make('div');
+// HTML에 담을 단계. 지금 단계와 그 아래의 하위가 있는 글이다. 마인드맵은 한 장이다.
+function levelsBelow() {
+  const at = levelAt();
+  if (isMap()) return [null];
+  const inside = g => !at || at.g === g, first = at && at.i ? atOf(at.g.items, at.i.id) : -1, last = at && at.i ? endOf(at.g.items, first) : Infinity;
+  const below = state.groups.filter(inside).flatMap(({ id, items }) => [
+    ...(!at && items.some(i => i.depth) ? [id] : []),
+    ...items.filter((i, n) => n > first && n < last && endOf(items, n) > n + 1).map(i => i.id),
+  ]);
+  return [at ? entered : null, ...below];
+}
+// 단계 하나. 글을 덮는 투명한 단추가 상세 보기를 열고, 개수를 덮는 링크가 그 글의 단계로 간다.
+function levelHtml(level, links, floor) {
+  const s = openStage(level), over = make('div'), page = links.get(level);
   try {
     s.el.querySelectorAll('.txt').forEach(freezeLines);
     s.el.querySelectorAll('.del, .g-act').forEach(el => el.remove());
     s.el.querySelectorAll('button').forEach(el => el.replaceWith(Object.assign(make('span', el.className, el.textContent), { hidden: el.hidden })));
     // 앱 안의 번호와 편집할 때 쓰는 속성을 뺀다.
     for (const el of s.el.querySelectorAll('*')) for (const name of el.getAttributeNames()) if (/^(data-.*|aria-label|role|tabindex|title|contenteditable)$/.test(name)) el.removeAttribute(name);
+    const cover = (el, { x, y, w, h }) => { Object.assign(el.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` }); return el; };
+    const o = s.el.getBoundingClientRect();
     s.boxes.forEach((box, n) => {
       if (box.root) return;
-      const peek = make('button', 'peek'), id = `d${n}`, { x, y, w, h } = box.p;
-      peek.type = 'button'; peek.setAttribute('popovertarget', id); peek.setAttribute('aria-label', `${box.i ? box.i.text : box.g.name}, 상세 보기`);
-      Object.assign(peek.style, { left: `${x + s.left}px`, top: `${y + s.top}px`, width: `${w}px`, height: `${h}px` });
-      over.append(peek, detailEl(box, id));
+      const peek = make('button', 'peek'), id = `${page}-${n}`, name = box.i ? box.i.text : box.g.name, { x, y, w, h } = box.p;
+      peek.type = 'button'; peek.setAttribute('popovertarget', id); peek.setAttribute('aria-label', `${name}, 상세 보기`);
+      over.append(cover(peek, { x: x + s.left, y: y + s.top, w, h }), detailEl(box, id, trailTo(box).slice(Math.max(floor, 1), -1).map(step => step.name)));
+      if (isMap() || !box.more) return;
+      const link = make('a', 'peek'), r = box.el.querySelector('.more').getBoundingClientRect();
+      link.href = `#${links.get(box.id)}`; link.setAttribute('aria-label', `${name}, 하위 글 보기`);
+      over.append(cover(link, { x: r.left - o.left + s.left, y: r.top - o.top + s.top, w: r.width, h: r.height }));
     });
+    const trail = level && !isMap() ? trailTo({ g: s.boxes[0].g, i: allItems().find(i => i.id === level) }).slice(floor) : [];
+    if (trail.length > 1) {
+      const way = make('nav', 'crumbs');
+      way.append(...trail.flatMap((step, n) => {
+        const a = make('a', '', step.name); a.href = `#${links.get(step.id)}`; a.title = step.name;
+        return n ? [make('span', '', '›'), a] : [a];
+      }));
+      over.append(way);
+    }
     s.el.style.visibility = '';
-    const css = [...document.styleSheets].flatMap(sheet => [...sheet.cssRules]).map(rule => rule.cssText).join('\n');
-    return `<!doctype html>
+    return `<section class="board level${page === 'l0' ? ' first' : ''}" id="${page}" style="width:${s.w}px;height:${s.h}px">\n${s.el.outerHTML}\n${over.innerHTML}\n</section>`;
+  } finally { s.el.remove(); }
+}
+function toHtml() {
+  const levels = levelsBelow(), at = levelAt(), links = new Map(levels.map((level, n) => [level, `l${n}`]));
+  // 들어간 자리에서 내보내면 그보다 위의 글은 길에도 적지 않는다.
+  const floor = at ? trailTo(at).length - 1 : 0;
+  // 처음 보일 단계를 맨 뒤에 두어, 다른 단계로 가면 스타일만으로 감춘다.
+  const pages = [...levels].reverse().map(level => levelHtml(level, links, floor));
+  const css = [...document.styleSheets].flatMap(sheet => [...sheet.cssRules]).map(rule => rule.cssText).join('\n');
+  return `<!doctype html>
 <html lang="ko">
 <head>
 <meta charset="utf-8">
@@ -114,15 +163,11 @@ function toHtml() {
 </head>
 <body>
 <main class="app" data-skin="${esc(conf.skin)}" data-mode="${conf.view}">
-<div class="board" style="width:${s.w}px;height:${s.h}px">
-${s.el.outerHTML}
-${over.innerHTML}
-</div>
+${pages.join('\n')}
 </main>
 </body>
 </html>
 `;
-  } finally { s.el.remove(); }
 }
 
 /* ---------- 그림 ---------- */
@@ -284,6 +329,16 @@ function fileName(title) {
 }
 const bytesOf = text => new TextEncoder().encode(text);
 const MAKERS = { md: () => bytesOf(toMd()), html: () => bytesOf(toHtml()), png: toPng, pdf: toPdf };
+// 화면의 모양을 담는 형식에서 빠졌거나 다른 자리에 담긴 글을 알리는 말.
+function hiddenNote(kind) {
+  const all = allItems().length, at = levelAt(), hidden = all - shown.filter(b => b.i).length;
+  if (kind === 'html') {
+    if (isMap()) return hidden && `접힌 글 ${hidden}개는 상세 보기에 담았습니다.`;
+    const outside = at ? all - (at.i ? endOf(at.g.items, atOf(at.g.items, at.i.id)) - atOf(at.g.items, at.i.id) - 1 : at.g.items.length) : 0;
+    return outside && `지금 들어간 단계 밖의 글 ${outside}개는 넣지 않았습니다.`;
+  }
+  return hidden && `지금 화면에 보이지 않는 글 ${hidden}개는 그림에 없습니다. 마인드맵을 모두 펼쳐 내보내면 담깁니다.`;
+}
 // 보드를 저장한 뒤에 부른다. 실패해도 보드의 파일은 그대로 두고, 알릴 말을 준다.
 async function saveTalk() {
   if (!talk.turns.length) return '나눈 대화가 없어 대화 파일은 만들지 않았습니다.';
@@ -292,16 +347,17 @@ async function saveTalk() {
 async function exportAs(kind) {
   closePops();
   const withTalk = $('withTalk').checked, shape = kind !== 'md';  // shape: 화면의 모양을 담는 형식
-  if (shape && !state.groups.length) return say('보드에 묶은 글이 없어 내보낼 모양이 없습니다');
+  if (shape && !shown.length) return say(state.groups.length ? '지금 들어간 단계에 글이 없어 내보낼 모양이 없습니다' : '보드에 묶은 글이 없어 내보낼 모양이 없습니다');
   try {
     if (withTalk) await loadEarlier(true);
     if (withTalk && talk.earlier) return;  // 앞의 문답을 읽지 못했고, 까닭은 loadEarlier가 알렸다
     if (!await invoke('pick_export', { name: fileName(state.title), kind })) return;
-    const left = shape ? state.pending.length : 0, b = bounds(), small = kind === 'png' && pngScale(b.w + EDGE * 2, b.h + EDGE * 2) < .7;
+    const left = shape ? state.pending.length : 0, note = shape && hiddenNote(kind), b = bounds(), small = kind === 'png' && pngScale(b.w + EDGE * 2, b.h + EDGE * 2) < .7;
     const path = await invoke('write_export', await MAKERS[kind]());
     say([
       `저장했습니다. ${path}`,
       left && `아직 묶지 않은 글 ${left}개는 넣지 않았습니다.`,
+      note,
       small && '보드가 커서 글자가 작게 담겼습니다. HTML이나 PDF가 더 잘 읽힙니다.',
       withTalk && await saveTalk(),
     ].filter(Boolean).join(' '), withTalk ? 12000 : 8000);

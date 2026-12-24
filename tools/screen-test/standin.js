@@ -180,10 +180,24 @@ const COMMANDS = {
       const t = this.get(f), texts = [...t.groups.flatMap(g => [g.name, ...g.items.map(i => i.text)]), ...t.pending.map(i => i.text), ...(t.talk ? t.talk.turns.flatMap(turn => [turn.ask.question, turn.answer]) : [])];
       return { id: f.slice(7), title: t.title, answers: t.talk ? t.talk.turns.length : 0, modified: this.times.get(f), text: texts.join('\n') };
     });
-    return { topics: topics.sort((a, b) => b.modified - a.modified), problems: [] };
+    topics.forEach(t => Object.assign(t, { path: `/시험/${t.title}`, missing: null }));
+    return { topics: topics.sort((a, b) => b.modified - a.modified), last: topics.length ? topics[0].id : null, parent: '/시험' };
   }),
-  load_topic: command({ id: text }, function ({ id }) { return this.get(this.file('topics', id)) || refuse('주제 파일이 없습니다.'); }),
-  save_topic: command({ id: text, topic: Topic }, function ({ id, topic }) { this.put(this.file('topics', id), topic); }),
+  check_topic: command({ id: text }, async function ({ id }) { return (await COMMANDS.list_topics.call(this)).topics.find(t => t.id === id) || refuse('주제 파일이 없습니다.'); }),
+  // 앱처럼 기본값인 칸은 적지 않은 채로 준다. 앞의 문답은 나누지 않고 모두 준다.
+  load_topic: command({ id: text }, function ({ id }) {
+    const file = this.file('topics', id), topic = this.get(file) || refuse('주제 파일이 없습니다.');
+    for (const node of topic.groups.flatMap(g => [g, ...g.items])) for (const key of ['depth', 'folded']) if (!node[key]) delete node[key];
+    return { topic, earlier: 0, modified: this.times.get(file), path: `/시험/${topic.title}`, rescue: null, notices: [] };
+  }),
+  save_topic: command({ id: text, topic: Topic, removed: list(text), force: yes }, function ({ id, topic }) { this.put(this.file('topics', id), topic); return 'ok'; }),
+  load_turns: command({ id: text, before: text, all: yes }, () => ({ turns: [], earlier: 0 })),
+  topic_changed: command({ id: text }, () => false),
+  old_topics: command({}, () => ({ topics: [], problems: [] })),
+  save_typing: command({ topic: text, id: text, data: any }, () => null),
+  load_pastes: command({ topic: text }, () => ({ items: [], problems: [] })),
+  load_memory: command({ topic: text }, () => ({ text: '', count: 0, due: false })),
+  check_update: command({}, () => ({ current: '0.0.0', update: null })),
   find_past: command({ search: u64, topic: text, words: text }, () => []),
   stop_past: command({ search: u64 }, () => null),
   stop_ai: command({ call: u64 }, function ({ call }) { this.stopped.add(call); }),
@@ -293,7 +307,7 @@ const COMMANDS = {
   write_export: function (raw) {
     if (!raw || !Array.isArray(raw.bytes)) refuse('파일의 내용을 받지 못했습니다.');
     const name = this.picked || refuse('저장할 곳을 고르지 않았습니다.'); this.picked = null;
-    this.saved.push({ name, text: Buffer.from(raw.bytes).toString('utf8') }); this.written = name;
+    this.saved.push({ name, bytes: Buffer.from(raw.bytes), text: Buffer.from(raw.bytes).toString('utf8') }); this.written = name;
     return `/시험/${name}`;
   },
   write_talk: function (raw) {

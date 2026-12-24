@@ -166,6 +166,15 @@ async function flow() {
     const off = want.filter((w, n) => !got[n] || [1, 2].some(k => Math.abs(got[n][k] - got[0][k] - (w[k] - want[0][k])) > 1.5) || [3, 4].some(k => Math.abs(got[n][k] - w[k]) > 1.5));
     check('파일의 글이 화면과 같은 자리와 크기임', got.length === want.length && !off.length, { got: got.length, want: want.length, off });
   };
+  // 출처 표시가 글 상자의 위 끝에서 떨어진 거리. 화면은 확대한 만큼 나눈다.
+  const badges = () => page.evaluate(() => shown.filter(b => b.i).map(b => {
+    const el = document.querySelector(`#world [data-i="${b.id}"]`), r = el.getBoundingClientRect(), ai = el.querySelector('.ai');
+    return ai.hidden ? null : (ai.getBoundingClientRect().top - r.top) * pos.get(b.id).h / r.height;
+  }));
+  const sameBadges = async (file, want) => {
+    const got = await file.evaluate(() => [...document.querySelectorAll('.level.first .item')].map(el => { const ai = el.querySelector('.ai:not([hidden])'); return ai && ai.getBoundingClientRect().top - el.getBoundingClientRect().top; }));
+    check('출처 표시의 세로 자리가 화면과 같음', want.some(w => w !== null) && got.length === want.length && want.every((w, n) => w === null ? got[n] === null : got[n] !== null && Math.abs(got[n] - w) <= 1), { got, want });
+  };
   const view = async (name, run) => {
     const file = await page.context().newPage(); file.setDefaultTimeout(4000); await file.setViewportSize({ width: 1360, height: 860 });
     file.on('console', m => { if (m.type() === 'error') troubles.push(`${name}: ${m.text()}`); }); file.on('request', r => { if (!r.url().startsWith('file:')) troubles.push(`${name}이 밖으로 보냄: ${r.url()}`); });
@@ -179,7 +188,7 @@ async function flow() {
   const opened = peek => peek.evaluate(el => { const d = el.nextElementSibling; return { shown: getComputedStyle(d).display !== 'none', held: d.matches(':popover-open'), text: d.textContent, under: d.querySelectorAll('li').length }; });
 
   await step('포스트잇 전체 내보내기', async () => {
-    const want = await shapes();
+    const want = await shapes(), marks = await badges();
     await save('포스트잇', 'md', true);
     check('MD는 들여 쓴 목록임', files['포스트잇.md'].includes('- 숙소 정하기\n  - 역에서 가까운 곳\n    - 3월에는 비가 올까?\n      - 교토에서 이틀')); check('MD에 대화가 섞이지 않음', !files['포스트잇.md'].includes(SAID));
     check('대화는 별도 MD임', files.said && files.said.name === `${TITLE} 대화.md` && files.said.text.includes(SAID), files.said && files.said.name);
@@ -187,7 +196,7 @@ async function flow() {
     await save('포스트잇', 'png'); check('그림에서 빠진 글을 알림', files.told.includes('보이지 않는 글 10개'), files.told);
     await save('포스트잇', 'pdf');
     await view('포스트잇', async file => {
-      await sameShape(file, want);
+      await sameShape(file, want); await sameBadges(file, marks);
       const peek = detail(file, '숙소 정하기'), mine = detail(file, '보조 배터리 챙기기');
       await peek.hover({ position: { x: 30, y: 12 } }); let now = await opened(peek); check('올리면 상세 보기가 보임', now.shown && !now.held, now); equal('바로 아래 하위', now.under, 5); check('상위의 길', now.text.includes('여행'), now.text);
       await peek.click({ position: { x: 30, y: 12 } }); await file.mouse.move(5, 5); now = await opened(peek); check('누르면 열린 채로 있음', now.shown && now.held, now); await file.screenshot({ path: path.join(OUT, '포스트잇-html-상세.png') });
@@ -200,20 +209,25 @@ async function flow() {
   });
   await step('들어간 단계 내보내기', async () => {
     await el('i2').locator('.more').click(); await settle(); await fitAll(); await shot('15-내보낼 단계');
-    const want = await shapes();
+    const want = await shapes(), marks = await badges();
     await save('단계', 'html'); clean(files['단계.html']); for (const word of ['짐은 가볍게', '여권 사본', '항공권', '>여행<', '「여행」']) check(`위의 글이 없음: ${word}`, !files['단계.html'].includes(word)); check('단계 밖의 글을 알림', files.told.includes('단계 밖의 글'), files.told);
     await save('단계', 'png'); await save('단계', 'pdf');
-    await view('단계', file => sameShape(file, want));
+    await view('단계', async file => { await sameShape(file, want); await sameBadges(file, marks); });
   });
   await step('마인드맵 내보내기', async () => {
     await page.locator('#mMap').click(); await settle(); await fitAll(); await shot('16-내보낼 마인드맵');
-    const want = await shapes();
+    const want = await shapes(), marks = await badges();
     await save('마인드맵', 'html'); clean(files['마인드맵.html']); check('접힌 글을 알림', files.told.includes('접힌 글 4개'), files.told);
     await save('마인드맵', 'png'); await save('마인드맵', 'pdf');
     await view('마인드맵', async file => {
-      await sameShape(file, want);
+      await sameShape(file, want); await sameBadges(file, marks);
       const peek = detail(file, '역에서 가까운 곳'); await peek.click(); const now = await opened(peek);
       equal('접힌 글이 상세 보기에 있음', now.under, 4); check('가장 깊은 글까지', now.text.includes('우산'), now.text); await file.screenshot({ path: path.join(OUT, '마인드맵-html-상세.png') });
+      for (const name of ['역에서 가까운 곳', '손가방 하나']) {
+        await file.keyboard.press('Escape'); const right = detail(file, name); await right.click();
+        const [a, b] = await right.evaluate(el => [el, el.nextElementSibling].map(o => { const { left, top, right, bottom } = o.getBoundingClientRect(); return { left, top, right, bottom }; }));
+        check(`오른쪽 가지의 상세 보기가 글을 덮지 않음: ${name}`, (await opened(right)).held && (a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top), { a, b });
+      }
     });
   });
   at.step = '전체';

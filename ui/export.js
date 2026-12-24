@@ -67,23 +67,30 @@ body{display:block;overflow:auto}
 .app{display:block;width:max-content;min-width:100%}
 .board{min-width:100%;min-height:100vh;overflow:visible;cursor:default;touch-action:auto}
 .world *{cursor:default}
+.item .ai{overflow:visible}
 .level{display:none}
 .level:target,.level.first{display:block}
 .level:target~.first{display:none}
 .crumbs a{flex:0 1 auto;min-width:0;max-width:200px;padding:0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:28px;color:inherit}
 .peek{position:absolute;padding:0;border:0;background:transparent}
 .detail{display:none;position:fixed;inset:16px 16px auto auto;z-index:1;width:min(380px,calc(100vw - 32px));height:auto;max-height:calc(100vh - 32px);margin:0;padding:18px 20px;overflow:auto;border:1px solid var(--chrome-line);border-radius:10px;background:var(--chrome);color:var(--chrome-ink);user-select:text;-webkit-user-select:text}
+.detail.flip{inset:16px auto auto 16px}
 .detail h2{margin:0 0 10px;font-size:17px;line-height:26px}
 .detail p,.detail ul{margin:0 0 8px;color:var(--chrome-sub)}
 .detail ul{padding-left:20px}
 .detail button{padding:5px 12px;border:1px solid var(--chrome-line);border-radius:7px;background:var(--chrome-2)}
 .detail:popover-open{display:block}
 @media (hover:hover){.peek:hover+.detail{display:block}.peek:hover+.detail:not(:popover-open){pointer-events:none}}
-@media (max-width:640px){.detail{inset:auto 8px 8px 8px;width:auto;max-height:60vh}}`;
+@media (max-width:640px){.detail,.detail.flip{inset:auto 8px 8px 8px;width:auto;max-height:60vh}}`;
 // 글꼴이 다른 컴퓨터에서도 글이 상자 밑으로 넘치지 않게, 화면에서 줄이 바뀐 곳을 그대로 굳힌다.
 function freezeLines(el) {
   const lines = linesOf(el.firstChild);
   el.replaceChildren(...lines.flatMap(({ text }, n) => n ? [make('br'), text] : [text])); el.style.whiteSpace = 'nowrap';
+}
+// 넘침을 감춘 span은 단추와 달리 아래 끝이 글줄에 맞춰져 표시가 위로 올라간다. 파일에서는 넘침을 감추지 않으므로 넘치는 글을 미리 줄인다.
+function freezeBadge(el) {
+  const text = [...el.textContent];
+  while (text.length && el.scrollWidth > el.clientWidth) { text.pop(); el.textContent = text.join('') + '…'; }
 }
 // 상세 보기에 담는 것은 여기에 적은 것뿐이다. 대화, 자료의 원문, 앱 안의 번호를 넣지 않는다.
 // above: 담아도 되는 상위의 이름들. 접힌 가지이면 화면에 보이지 않는 하위까지 모두 적는다.
@@ -111,11 +118,13 @@ function levelsBelow() {
   ]);
   return [at ? entered : null, ...below];
 }
+// 상세 보기는 오른쪽 위에 뜬다. 오른쪽 절반의 글이면 왼쪽에 띄우되, 왼쪽에 뜬 것(16 + 380px)이 그 글을 덮으면 그대로 둔다.
+const flips = (x, w, boardW) => x + w / 2 > boardW / 2 && x > 396;
 // 단계 하나. 글을 덮는 투명한 단추가 상세 보기를 열고, 개수를 덮는 링크가 그 글의 단계로 간다.
 function levelHtml(level, links, floor) {
   const s = openStage(level), over = make('div'), page = links.get(level);
   try {
-    s.el.querySelectorAll('.txt').forEach(freezeLines);
+    s.el.querySelectorAll('.txt').forEach(freezeLines); s.el.querySelectorAll('.ai').forEach(freezeBadge);
     s.el.querySelectorAll('.del, .g-act').forEach(el => el.remove());
     s.el.querySelectorAll('button').forEach(el => el.replaceWith(Object.assign(make('span', el.className, el.textContent), { hidden: el.hidden })));
     // 앱 안의 번호와 편집할 때 쓰는 속성을 뺀다.
@@ -124,9 +133,11 @@ function levelHtml(level, links, floor) {
     const o = s.el.getBoundingClientRect();
     s.boxes.forEach((box, n) => {
       if (box.root) return;
-      const peek = make('button', 'peek'), id = `${page}-${n}`, name = box.i ? box.i.text : box.g.name, { x, y, w, h } = box.p;
+      const peek = make('button', 'peek'), id = `${page}-${n}`, name = box.i ? box.i.text : box.g.name, { w, h } = box.p, x = box.p.x + s.left, y = box.p.y + s.top;
+      const detail = detailEl(box, id, trailTo(box).slice(Math.max(floor, 1), -1).map(step => step.name));
+      detail.classList.toggle('flip', flips(x, w, s.w));
       peek.type = 'button'; peek.setAttribute('popovertarget', id); peek.setAttribute('aria-label', `${name}, 상세 보기`);
-      over.append(cover(peek, { x: x + s.left, y: y + s.top, w, h }), detailEl(box, id, trailTo(box).slice(Math.max(floor, 1), -1).map(step => step.name)));
+      over.append(cover(peek, { x, y, w, h }), detail);
       if (isMap() || !box.more) return;
       const link = make('a', 'peek'), r = box.el.querySelector('.more').getBoundingClientRect();
       link.href = `#${links.get(box.id)}`; link.setAttribute('aria-label', `${name}, 하위 글 보기`);

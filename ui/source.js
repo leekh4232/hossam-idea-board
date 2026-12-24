@@ -104,7 +104,7 @@ async function addSources(text, read, onKept) {
       if (missed.length) throw missed[0].why;
       return { ...got, one: true };
     }
-    if (added.length && !await topicKept()) throw '주제를 저장하지 못해 자료도 보관하지 않았습니다.';
+    if (added.length && !await stored()) throw '주제를 저장하지 못해 자료도 보관하지 않았습니다.';
     let count = 0;
     for (const source of added) {
       if (mine !== workRun) return null;
@@ -158,12 +158,10 @@ const detailOf = (source, more) => ({ name: 'detail', heading: source.chat && '�
 const openDetail = source => go(detailOf(structuredClone(source)));
 const unitOf = source => source.chat ? '발화' : '발췌';
 const toListOf = source => source.chat ? toChats() : toList();
-// 아무것도 적지 않은 새 주제는 파일이 없어, 다시 켜면 자료나 편집본을 찾아갈 수 없다.
-function topicKept() { lastSaved = ''; return saved(); }
 async function keep(source) {
   const topic = cur;
   const kept = await work('보관하는 중', false, async () => {
-    if (!await topicKept()) throw '주제를 저장하지 못해 자료도 보관하지 않았습니다.';
+    if (!await stored()) throw '주제를 저장하지 못해 자료도 보관하지 않았습니다.';
     return invoke('save_source', { topic, source });
   });
   if (!kept) return null;

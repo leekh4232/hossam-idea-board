@@ -389,3 +389,21 @@ button:disabled{cursor:default;opacity:.5}
 #pop-ai small{display:block;font-size:12px;line-height:18px}
 #pop-ai [aria-checked=true] b::after{content:" (사용 중)";font-weight:400}
 [data-skin=mono] :is(#aiNow,#pop-ai .file){border-radius:0}
+
+/* ---------- 작업 폴더 고르기 ---------- */
+.gate h3{margin:20px 0 6px;font-size:15px;line-height:22px}
+.gate .recent{display:grid;gap:2px;margin:0 8px}
+.gate .file{border:1px solid transparent}
+.gate .file:is(:hover,:focus){background:var(--talk-2)}
+.gate .file:first-child{border-color:var(--talk-line)}
+.gate .file span{color:var(--talk-sub)}
+.gate .file span b{color:var(--talk-ink)}
+.gate .end{padding-bottom:18px}
+.gate .small{border-color:var(--talk-line);color:var(--talk-ink)}
+.gate .small:hover{background:var(--talk-2)}
+.gate p{overflow-wrap:anywhere}
+.lost{padding:9px 0}
+.lost p{margin:2px 0 6px;font-size:12px;line-height:18px;overflow-wrap:anywhere}
+.lost .row{margin:0}
+.pop .row{margin:0}
+#folderNow{margin:0 0 8px;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}

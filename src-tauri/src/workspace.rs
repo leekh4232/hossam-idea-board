@@ -601,12 +601,13 @@ pub struct Page {
     earlier: usize,
 }
 
-/// before보다 앞의 문답을 PAGE개, all이면 모두 준다.
+/// before보다 앞의 문답을 PAGE개, all이면 모두 준다. before가 비어 있으면 맨 끝부터다.
 #[tauri::command(async)]
 pub fn load_turns(app: AppHandle, id: String, before: String, all: bool) -> Result<Page, String> {
     let inner = inner(&app, &id)?;
     let names = turn_files(&inner)?;
-    let end = names.iter().position(|name| parts_of(name).is_some_and(|(_, turn)| turn == before)).ok_or("앞의 문답을 찾지 못했습니다. 대화를 다시 열어 주세요.")?;
+    let found = names.iter().position(|name| parts_of(name).is_some_and(|(_, turn)| turn == before));
+    let end = if before.is_empty() { Some(names.len()) } else { found }.ok_or("앞의 문답을 찾지 못했습니다. 대화를 다시 열어 주세요.")?;
     let earlier = if all { 0 } else { end.saturating_sub(PAGE) };
     let turns = read_turns(&inner, &names[earlier..end])?;
     if let Some(known) = KNOWN.lock().unwrap().get_or_insert_default().get_mut(&id) {
@@ -629,22 +630,23 @@ pub fn topic_changed(app: AppHandle, id: String) -> Result<bool, String> {
     known.as_ref().and_then(|known| known.get(&id)).map_or(Ok(false), |known| changed_outside(&inner, known))
 }
 
-/// 저장하지 못한 까닭과, 화면이 다음에 할 일.
 #[derive(Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Saved {
     Ok,
     /// 바깥에서도 바뀌었다. 화면의 것은 이 이름으로 옆에 두었다.
     Conflict(String),
+    /// 폴더에 쓰지 못해 이 컴퓨터에 따로 두었다. 화면에 보일 까닭이다.
+    Rescued(String),
 }
 
 /// 화면의 주제를 쓴다. 문답 파일을 먼저 쓰고, 바뀐 것만 쓴다.
 /// 바깥에서 바뀌었으면 덮어쓰지 않는다. force이면 사람이 이쪽을 고른 것이라 쓰되, 그때도 문답은 지우지 않는다.
 #[tauri::command(async)]
 pub fn save_topic(app: AppHandle, id: String, topic: Topic, force: bool) -> Result<Saved, String> {
-    write_topic(&app, &id, &topic, force).map_err(|why| match rescue_file(&app, &id).and_then(|path| store::save(&path, &topic)) {
-        Ok(()) => format!("{why} 적은 글은 이 컴퓨터의 앱 데이터 폴더에 따로 두었고, 이 대화를 다시 열 때 되살릴 수 있습니다."),
-        Err(_) => why,
+    write_topic(&app, &id, &topic, force).or_else(|why| match rescue_file(&app, &id).and_then(|path| store::save(&path, &topic)) {
+        Ok(()) => Ok(Saved::Rescued(format!("{why} 적은 글은 이 컴퓨터에 따로 두었고, 이 대화를 다시 열 때 되살릴 수 있습니다."))),
+        Err(_) => Err(why),
     })
 }
 

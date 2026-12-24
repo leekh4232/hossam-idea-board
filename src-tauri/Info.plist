@@ -9,5 +9,18 @@
 	<array>
 		<string>ko</string>
 	</array>
+	<!-- 맥이 이 폴더들의 접근을 물을 때 함께 보일 까닭. -->
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>고른 작업 폴더에 대화와 자료를 저장하고 다시 읽습니다.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>고른 작업 폴더에 대화와 자료를 저장하고 다시 읽습니다.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>고른 작업 폴더에 대화와 자료를 저장하고 다시 읽습니다.</string>
+	<key>NSFileProviderDomainUsageDescription</key>
+	<string>동기화 폴더에서 고른 작업 폴더에 대화와 자료를 저장하고 다시 읽습니다.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>외장 디스크에서 고른 작업 폴더에 대화와 자료를 저장하고 다시 읽습니다.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>네트워크 폴더에서 고른 작업 폴더에 대화와 자료를 저장하고 다시 읽습니다.</string>
 </dict>
 </plist>

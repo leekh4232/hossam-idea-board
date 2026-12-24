@@ -46,7 +46,7 @@ async function makeDraft({ passages, undecided, groups, board }) {
   const topic = cur, ai = conf.ai, { kind } = form, title = talk.topic || state.title, call = nextCall();
   const sent = passages.map(({ source, name, place, text, who }) => ({ source, name, place, text, who }));
   const made = await work(`${ai}가 초안을 만드는 중입니다. 오래 걸리면 스스로 멈춥니다.`, false, async () => {
-    if (!await topicKept()) throw '주제를 저장하지 못해 초안을 만들지 않았습니다.';
+    if (!await stored()) throw '주제를 저장하지 못해 초안을 만들지 않았습니다.';
     calls++; renderTalk();
     const asked = { ai, call, topic, title, passages: sent, undecided };
     return (kind === 'deck' ? invoke('continue_deck', asked) : invoke('make_draft', { ...asked, kind }))
@@ -141,6 +141,8 @@ async function openMaking() {
   if (holdSheet()) return;
   const topic = cur;
   toMaking(); openSheet(true);
+  await loadEarlier(true);
+  if (cur !== topic) return;
   try {
     const list = await invoke('list_drafts', { topic });
     if (cur !== topic) return;

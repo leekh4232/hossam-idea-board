@@ -23,7 +23,7 @@ const openFolder = folder => go({ name: 'folder', heading: folder.name, id: fold
 async function pickFolder() {
   const topic = cur;
   const result = await work('폴더를 살피는 중', false, async () => {
-    if (!await topicKept()) throw '주제를 저장하지 못해 폴더를 등록하지 않았습니다.';
+    if (!await stored()) throw '주제를 저장하지 못해 폴더를 등록하지 않았습니다.';
     const got = await invoke('pick_folder', { topic });
     // 기다리다 그만뒀어도 등록은 끝나 있으므로 목록에는 넣는다.
     if (got && cur === topic) got.added.forEach(putFolder);

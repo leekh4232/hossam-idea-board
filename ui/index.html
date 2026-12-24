@@ -55,7 +55,7 @@
 
   <section class="sheet" id="sheet" hidden tabindex="-1" aria-label="자료와 만들기"></section>
 
-  <aside class="pop" id="pop-boards" hidden aria-label="주제 목록"><h2>주제</h2><button class="small" id="newBoard">새 주제 시작</button><div class="sift"><input id="boardFind" aria-label="주제 찾기" placeholder="주제, 글, 대화에서 찾기" autocomplete="off" spellcheck="false"><select id="boardSort" aria-label="정렬"><option value="new">최근순</option><option value="name">이름순</option></select></div><div id="boards"></div></aside>
+  <aside class="pop" id="pop-boards" hidden aria-label="주제 목록"><h2>주제</h2><div class="row"><button class="small" id="newBoard">새 대화 시작</button><button class="small" id="openFolder">폴더 열기</button></div><div class="sift"><input id="boardFind" aria-label="주제 찾기" placeholder="주제, 글, 대화에서 찾기" autocomplete="off" spellcheck="false"><select id="boardSort" aria-label="정렬"><option value="new">최근순</option><option value="name">이름순</option></select></div><div id="boards"></div></aside>
   <aside class="pop" id="pop-skin" hidden aria-label="스킨"><h2>스킨</h2><div class="skins" id="skins"></div></aside>
   <aside class="pop" id="pop-export" hidden aria-label="내보내기"><h2>내보내기</h2>
     <label class="opt"><input type="checkbox" id="withTalk"><span>대화도 함께 넣기<small>보드 뒤에 질문과 답을 차례로 붙임. MD와 HTML에만 적용</small></span></label>
@@ -74,9 +74,13 @@
     <label class="opt"><input type="radio" name="ai" value="Codex"><span>Codex<small class="has-codex"></small></span></label>
     <div class="codex" id="codexLogin" hidden><p id="codexState"></p><button class="small" id="codexIn">Codex 로그인</button><button class="small" id="codexStop" hidden>그만두기</button><button class="small" id="codexOut" hidden>로그아웃</button></div>
     <p>바로 적은 글과 대화의 답은 고른 AI 회사의 서버로 전송됩니다. 직접 옮긴 글과 직접 지은 이름은 AI가 바꾸지 않습니다.</p>
+    <h3>이 대화의 작업 폴더</h3>
+    <p id="folderNow"></p>
+    <button class="small" id="saveOld">앞 버전 형식으로도 저장</button>
     <h3>이 앱에 불편한 점이 있을 때</h3>
     <button class="small" id="feedbackOpen">불편한 점 보내기</button>
   </aside>
+  <dialog class="feedback gate" id="gate" aria-labelledby="gateName"></dialog>
   <dialog class="feedback" id="feedback" aria-labelledby="fbName">
     <h2 id="fbName">불편한 점 보내기</h2>
     <p class="warn">이 앱의 GitHub 저장소에 공개 이슈로 등록됩니다. 제목과 내용, 보낸 GitHub 계정은 누구나 볼 수 있으니 비밀번호나 개인 정보는 적지 마세요.</p>
@@ -108,5 +112,6 @@
 <script src="folder.js"></script>
 <script src="feedback.js"></script>
 <script src="usage.js"></script>
+<script src="workspace.js"></script>
 </body>
 </html>

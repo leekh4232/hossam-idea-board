@@ -208,6 +208,7 @@ async function exportAs(kind) {
   const picture = kind === 'png' || kind === 'pdf';
   if (picture && !state.groups.length) return say('보드에 묶은 글이 없어 그림으로 만들 것이 없습니다');
   try {
+    if ($('withTalk').checked && !picture) await loadEarlier(true);
     if (!await invoke('pick_export', { name: fileName(state.title), kind })) return;
     const left = picture ? state.pending.length : 0, path = await invoke('write_export', await MAKERS[kind]());
     say(`저장했습니다. ${path}` + (left ? ` 아직 묶지 않은 글 ${left}개는 넣지 않았습니다.` : ''), 8000);

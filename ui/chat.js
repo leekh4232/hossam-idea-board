@@ -141,10 +141,10 @@ async function makeIdeas(d, form) {
 }
 // 사람이 적은 답만 보드에 넣는다. AI의 아이디어는 넣지 않는다.
 async function addAnswer(d, form) {
-  const lines = form.answer.split(/\r?\n/).map(s => s.trim()).filter(Boolean), { text } = askedOf(d, form).found, before = cur;
+  const lines = form.answer.split(/\r?\n/).map(s => s.trim()).filter(Boolean), { text } = askedOf(d, form).found;
   if (form.to === 'new') {
-    await newTopic(); if (cur === before) return;
-    openSheet(false); state.title = text.length > 40 ? text.slice(0, 40) + '…' : text;
+    if (!await newTopic(text.slice(0, 40))) return;
+    openSheet(false); ans.value = ''; state.title = text.length > 40 ? text.slice(0, 40) + '…' : text;
   } else save();
   putInGroup(LOOSE_GROUP, lines.map(newItem)); form.answer = '';
   render(); renderTalk(true); fit(); renderSheet();

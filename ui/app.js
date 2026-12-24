@@ -732,7 +732,7 @@ function memoryEl() {
   const mine = talk, { memory } = mine;
   if (!memory || !memory.text) return [];
   const body = make('div'), text = make('textarea', 'find'), row = make('div', 'row');
-  Object.assign(text, { value: mine.memoryDraft ?? memory.text, maxLength: 500, spellcheck: false }); text.setAttribute('aria-label', '오래된 문답의 기억');
+  Object.assign(text, { value: mine.memoryDraft ?? memory.text, spellcheck: false }); text.setAttribute('aria-label', '오래된 문답의 기억');
   text.oninput = () => { mine.memoryDraft = text.value; };
   row.append(button('btn', '고친 기억 저장', () => { if (text.value.trim()) saveMemory(text.value); else say('비우려면 「기억 지우기」를 눌러 주세요'); }), button('btn', '기억 지우기', () => saveMemory('')));
   body.append(make('small', '', `앞의 문답 ${memory.count}개를 작은 모델이 줄여 적었습니다. 틀릴 수 있으니 고치거나 지워 주세요. 질문을 만들 때 오래된 문답 대신 함께 보냅니다. 자료를 보낸 질문은 답만 담았습니다.`), text, row);

@@ -1,9 +1,9 @@
-//! 오래된 문답을 작은 모델이 300자쯤으로 이어 적은 기억. 앞의 문답을 모두 보내지 않고도 맥락을 잇는다.
+//! 오래된 문답을 작은 모델이 이어 적은 기억. 내용이 빠지지 않도록 길이를 제한하거나 자르지 않는다. 앞의 문답을 모두 보내지 않고도 맥락을 잇는다.
 //!
 //! 작업 폴더의 `idea-board/memory.json` 하나다. 담은 문답의 해시를 함께 적어, 담은 뒤에 문답이 바뀌었으면 쓰지 않는다.
 //! 자료를 보낸 질문은 문장을 빼고 답만 넘긴다. 그래야 나중에 참조를 중단해도 그 문장이 기억을 거쳐 나가지 않는다.
 
-use crate::ai::{self, tidy, Ai, Failure, Job, WITHHELD};
+use crate::ai::{self, Ai, Failure, Job, WITHHELD};
 use crate::evidence::{self, Budget, Passage};
 use crate::store::{self, load_kept, Turn};
 use crate::workspace;
@@ -17,10 +17,11 @@ pub const REMEMBERING: Job = Job {
     prompt: include_str!("memory-prompt.md"),
     schema: include_str!("memory-schema.json"),
     name: "memory",
-    system_prompt: "너는 오래된 문답을 짧게 이어 적는 기록자다.",
+    system_prompt: "너는 오래된 문답의 내용을 빠뜨리지 않고 이어 적는 기록자다.",
     claude_model: "claude-haiku-5-5",
     codex_model: "gpt-6-luna",
-    timeout: Duration::from_secs(30),
+    // 기억 전체를 다시 쓰므로 대화가 길수록 오래 걸린다. 다음 질문이 나온 뒤에 따로 불러 답하기를 막지 않는다.
+    timeout: Duration::from_secs(90),
 };
 /// 기억을 함께 보낼 때만 대화의 지시문 뒤에 덧붙인다.
 pub const RECALL_PROMPT: &str = include_str!("recall-prompt.md");
@@ -30,8 +31,6 @@ const FIRST: usize = 8;
 const EVERY: usize = 5;
 /// 한 번에 담을 문답. 문답이 이미 많은 대화에서 처음 만들 때만 넘는다.
 const MOST: usize = 30;
-/// 지시문의 약속(300자)보다 긴 것과 사람이 고친 것을 여기까지만 쓴다.
-const MAX: usize = 500;
 /// 기억이 있을 때 그대로 보낼 최근 문답의 최소 개수.
 const RECENT: usize = 2;
 
@@ -75,8 +74,7 @@ fn seal(turns: &[Turn]) -> String {
 /// 담은 문답이 그대로인 기억. 아니면 빈 것이다.
 fn load(app: &AppHandle, topic: &str, turns: &[Turn]) -> Result<Memory, String> {
     let kept: Option<Memory> = load_kept(&memory_file(app, topic)?)?;
-    let same = kept.filter(|memory| turns.get(..memory.count).is_some_and(|covered| seal(covered) == memory.seal));
-    Ok(same.map(|memory| Memory { text: tidy(&memory.text, MAX), ..memory }).unwrap_or_default())
+    Ok(kept.filter(|memory| turns.get(..memory.count).is_some_and(|covered| seal(covered) == memory.seal)).unwrap_or_default())
 }
 
 fn show(memory: Memory, turns: &[Turn]) -> Shown {
@@ -95,7 +93,7 @@ pub fn load_memory(app: AppHandle, topic: String) -> Result<Shown, String> {
 pub fn save_memory(app: AppHandle, topic: String, text: String) -> Result<Shown, String> {
     let turns = done_turns(&app, &topic)?;
     let mut memory = load(&app, &topic, &turns)?;
-    memory.text = tidy(&text, MAX);
+    memory.text = text.trim().to_string();
     if memory.text.is_empty() {
         memory.count = turns.len();
     }
@@ -120,7 +118,7 @@ pub async fn remember(app: AppHandle, ai: Ai, call: u64, topic: String) -> Resul
     let name = workspace::read_all(&app, &topic)?.title;
     let request = json!({ "topic": name, "memory": before.text, "turns": new });
     let raw: RawMemory = ai::ask(app.clone(), &REMEMBERING, String::new(), ai, call, request).await?;
-    let text = tidy(&raw.memory, MAX);
+    let text = raw.memory.trim().to_string();
     if text.is_empty() {
         return Err(format!("{}가 이어 적은 글을 주지 않았습니다.", ai.label()).into());
     }

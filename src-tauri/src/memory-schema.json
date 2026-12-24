@@ -1,8 +1,8 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["memory"],
+  "required": ["added"],
   "properties": {
-    "memory": { "type": "string" }
+    "added": { "type": "string" }
   }
 }

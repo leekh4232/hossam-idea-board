@@ -709,20 +709,28 @@ async function loadMemory() {
   const mine = talk;
   try { const memory = await invoke('load_memory', { topic: cur }); if (talk === mine) { mine.memory = memory; renderTalk(); } } catch (e) { if (talk === mine) say(`앞 문답의 기억을 읽지 못했습니다. ${e}`, 8000); }
 }
-// 문답이 쌓일 때마다 작은 모델이 이어 적는다. 실패하면 앞의 기억을 그대로 쓰고, 저절로 바로 다시 부르지 않는다.
+// 문답이 쌓일 때마다 작은 모델이 새 문답의 글을 뒤에 더한다. 한 번에 30개까지 담고 돌아오므로, 더 남았으면 이어서 부른다.
+// 실패하면 거기까지 담은 기억을 그대로 쓰고, 저절로 바로 다시 부르지 않는다.
 async function keepMemory() {
-  const mine = talk, topic = cur, ai = conf.ai;
+  const mine = talk, topic = cur;
   if (!await stored() || talk !== mine) return;
   await loadMemory();
-  if (talk !== mine || !mine.memory || !mine.memory.due || doneCount() < mine.memoryAfter) return;
-  mine.memoryAfter = doneCount() + 5; calls++; renderTalk();
-  try { const memory = await invoke('remember', { ai, call: nextCall(), topic }); if (talk === mine) { mine.memory = memory; renderTalk(); } }
-  catch (e) { if (talk === mine) say(`앞의 문답을 이어 적지 못해 앞의 기억을 그대로 씁니다. ${asFailure(e).text}`, 8000); }
+  while (talk === mine && mine.memory && mine.memory.due && doneCount() >= mine.memoryAfter) {
+    const { count } = mine.memory;
+    mine.memoryAfter = doneCount() + 5; calls++; renderTalk();
+    try {
+      const memory = await invoke('remember', { ai: conf.ai, call: nextCall(), topic });
+      if (talk !== mine) return;
+      mine.memory = memory;
+      if (memory.count > count) mine.memoryAfter = 0;
+      renderTalk();
+    } catch (e) { if (talk === mine) say(`앞의 문답을 이어 적지 못해 앞의 기억을 그대로 씁니다. ${asFailure(e).text}`, 8000); return; }
+  }
 }
-async function saveMemory(text) {
+async function saveMemory(text, count) {
   const mine = talk;
   try {
-    const memory = await invoke('save_memory', { topic: cur, text });
+    const memory = await invoke('save_memory', { topic: cur, text, count });
     if (talk !== mine) return;
     mine.memory = memory; delete mine.memoryDraft; renderTalk();
     say(memory.text ? '고친 기억을 다음 질문부터 보냅니다' : '기억을 지웠습니다. 다음 질문부터 최근 문답 5개만 보내고, 앞으로 나눌 문답부터 새로 이어 적습니다', 8000);
@@ -730,12 +738,14 @@ async function saveMemory(text) {
 }
 function memoryEl() {
   const mine = talk, { memory } = mine;
+  // 고치는 동안 새 글이 붙어도, 고친 글이 어디까지 담은 것인지 안다.
+  const draft = () => mine.memoryDraft ?? memory;
   if (!memory || !memory.text) return [];
   const body = make('div'), text = make('textarea', 'find'), row = make('div', 'row');
-  Object.assign(text, { value: mine.memoryDraft ?? memory.text, spellcheck: false }); text.setAttribute('aria-label', '오래된 문답의 기억');
-  text.oninput = () => { mine.memoryDraft = text.value; };
-  row.append(button('btn', '고친 기억 저장', () => { if (text.value.trim()) saveMemory(text.value); else say('비우려면 「기억 지우기」를 눌러 주세요'); }), button('btn', '기억 지우기', () => saveMemory('')));
-  body.append(make('small', '', `앞의 문답 ${memory.count}개를 작은 모델이 줄여 적었습니다. 틀릴 수 있으니 고치거나 지워 주세요. 질문을 만들 때 오래된 문답 대신 함께 보냅니다. 자료를 보낸 질문은 답만 담았습니다.`), text, row);
+  Object.assign(text, { value: draft().text, spellcheck: false }); text.setAttribute('aria-label', '오래된 문답의 기억');
+  text.oninput = () => { mine.memoryDraft = { text: text.value, count: draft().count }; };
+  row.append(button('btn', '고친 기억 저장', () => { if (text.value.trim()) saveMemory(text.value, draft().count); else say('비우려면 「기억 지우기」를 눌러 주세요'); }), button('btn', '기억 지우기', () => saveMemory('', memory.count)));
+  body.append(make('small', '', `앞의 문답 ${memory.count}개를 작은 모델이 줄여 적었습니다. 틀릴 수 있으니 고치거나 지워 주세요. 문답이 쌓이면 새로 적은 글만 뒤에 더하고, 적힌 글은 바꾸지 않습니다. 질문을 만들 때 오래된 문답 대신 함께 보내므로, 글이 길수록 AI 사용량이 늘어납니다. 자료를 보낸 질문은 답만 담았습니다.`), text, row);
   return [fold('basis memory', 'memory', '오래된 문답의 기억', body)];
 }
 function afterTalk() { if (owed) { owed = false; renderDock(); organize(); } }

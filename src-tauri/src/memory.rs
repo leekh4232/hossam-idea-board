@@ -1,4 +1,5 @@
-//! 오래된 문답을 작은 모델이 이어 적은 기억. 내용이 빠지지 않도록 길이를 제한하거나 자르지 않는다. 앞의 문답을 모두 보내지 않고도 맥락을 잇는다.
+//! 오래된 문답을 작은 모델이 줄여 적은 기억. 앞의 문답을 모두 보내지 않고도 맥락을 잇는다.
+//! 모델은 새 문답의 글만 주고 앱이 뒤에 붙인다. 앞의 글을 다시 쓰게 하면 되풀이할수록 내용이 빠지거나 달라진다.
 //!
 //! 작업 폴더의 `idea-board/memory.json` 하나다. 담은 문답의 해시를 함께 적어, 담은 뒤에 문답이 바뀌었으면 쓰지 않는다.
 //! 자료를 보낸 질문은 문장을 빼고 답만 넘긴다. 그래야 나중에 참조를 중단해도 그 문장이 기억을 거쳐 나가지 않는다.
@@ -17,11 +18,11 @@ pub const REMEMBERING: Job = Job {
     prompt: include_str!("memory-prompt.md"),
     schema: include_str!("memory-schema.json"),
     name: "memory",
-    system_prompt: "너는 오래된 문답의 내용을 빠뜨리지 않고 이어 적는 기록자다.",
+    system_prompt: "너는 새 문답의 내용을 빠뜨리지 않고 적는 기록자다.",
     claude_model: "claude-haiku-5-5",
     codex_model: "gpt-6-luna",
-    // 기억 전체를 다시 쓰므로 대화가 길수록 오래 걸린다. 다음 질문이 나온 뒤에 따로 불러 답하기를 막지 않는다.
-    timeout: Duration::from_secs(90),
+    // 쓰는 글은 문답 30개까지라 대화가 길어져도 늘지 않는다. 다음 질문이 나온 뒤에 따로 불러 답하기를 막지 않는다.
+    timeout: Duration::from_secs(60),
 };
 /// 기억을 함께 보낼 때만 대화의 지시문 뒤에 덧붙인다.
 pub const RECALL_PROMPT: &str = include_str!("recall-prompt.md");
@@ -29,7 +30,7 @@ pub const RECALL_PROMPT: &str = include_str!("recall-prompt.md");
 const FIRST: usize = 8;
 /// 담지 않은 문답이 이만큼 쌓일 때마다 이어 적는다.
 const EVERY: usize = 5;
-/// 한 번에 담을 문답. 문답이 이미 많은 대화에서 처음 만들 때만 넘는다.
+/// 한 번에 담을 문답. 더 쌓였으면 오래된 것부터 나눠 담는다.
 const MOST: usize = 30;
 /// 기억이 있을 때 그대로 보낼 최근 문답의 최소 개수.
 const RECENT: usize = 2;
@@ -54,7 +55,8 @@ pub struct Shown {
 
 #[derive(Deserialize)]
 struct RawMemory {
-    memory: String,
+    /// 새로 남길 것이 없으면 비어 있다.
+    added: String,
 }
 
 fn memory_file(app: &AppHandle, topic: &str) -> Result<PathBuf, String> {
@@ -88,27 +90,40 @@ pub fn load_memory(app: AppHandle, topic: String) -> Result<Shown, String> {
     Ok(show(load(&app, &topic, &turns)?, &turns))
 }
 
+/// 앞의 글은 그대로 두고 새 글만 뒤에 붙인다.
+fn append(before: &str, added: &str) -> String {
+    match (before, added.trim()) {
+        (before, "") => before.to_string(),
+        ("", added) => added.to_string(),
+        (before, added) => format!("{before}\n\n{added}"),
+    }
+}
+
 /// 사람이 고친 기억. 비우면 지금까지의 문답은 다시 담지 않고, 뒤에 나눈 문답부터 새로 적는다.
+/// count는 고치기 시작할 때 담겨 있던 문답이다. 그 뒤에 붙은 글은 고친 글에 없으므로 다시 담게 한다.
 #[tauri::command(async)]
-pub fn save_memory(app: AppHandle, topic: String, text: String) -> Result<Shown, String> {
+pub fn save_memory(app: AppHandle, topic: String, text: String, count: usize) -> Result<Shown, String> {
     let turns = done_turns(&app, &topic)?;
     let mut memory = load(&app, &topic, &turns)?;
-    memory.text = text.trim().to_string();
-    if memory.text.is_empty() {
+    if text.trim().is_empty() {
+        memory.text.clear();
         memory.count = turns.len();
+    } else {
+        memory.text = text;
+        memory.count = memory.count.min(count);
     }
     memory.seal = seal(&turns[..memory.count]);
     store::save(&memory_file(&app, &topic)?, &memory)?;
     Ok(show(memory, &turns))
 }
 
-/// 담지 않은 문답을 이어 적는다. 때가 됐을 때만 화면이 부른다.
+/// 담지 않은 문답을 오래된 것부터 한 묶음 담는다. 때가 됐을 때만 화면이 부르고, 돌려준 due가 아직 true면 이어서 부른다.
 #[tauri::command]
 pub async fn remember(app: AppHandle, ai: Ai, call: u64, topic: String) -> Result<Shown, Failure> {
     let turns = done_turns(&app, &topic)?;
     let before = load(&app, &topic, &turns)?;
-    let new = &turns[before.count.max(turns.len().saturating_sub(MOST))..];
-    let new: Vec<Value> = new
+    let count = turns.len().min(before.count + MOST);
+    let new: Vec<Value> = turns[before.count..count]
         .iter()
         .map(|turn| {
             let question = if turn.ask.material.is_some() { WITHHELD } else { &turn.ask.question };
@@ -118,15 +133,11 @@ pub async fn remember(app: AppHandle, ai: Ai, call: u64, topic: String) -> Resul
     let name = workspace::read_all(&app, &topic)?.title;
     let request = json!({ "topic": name, "memory": before.text, "turns": new });
     let raw: RawMemory = ai::ask(app.clone(), &REMEMBERING, String::new(), ai, call, request).await?;
-    let text = raw.memory.trim().to_string();
-    if text.is_empty() {
-        return Err(format!("{}가 이어 적은 글을 주지 않았습니다.", ai.label()).into());
-    }
     // 기다리는 동안 사람이 기억을 고쳤거나 담은 문답이 바뀌었으면 버린다.
     let now = done_turns(&app, &topic)?;
     let kept = load(&app, &topic, &now)?;
-    let memory = Memory { text, count: turns.len(), seal: seal(&turns) };
-    if kept != before || now.get(..memory.count).is_none_or(|covered| seal(covered) != memory.seal) {
+    let memory = Memory { text: append(&before.text, &raw.added), count, seal: seal(&turns[..count]) };
+    if kept != before || now.get(..count).is_none_or(|covered| seal(covered) != memory.seal) {
         return Ok(show(kept, &now));
     }
     store::save(&memory_file(&app, &topic)?, &memory)?;
@@ -156,4 +167,17 @@ fn said(turn: &Turn) -> Value {
     let sent = turn.ask.material.iter().flat_map(|material| &material.sent);
     let basis: Vec<Value> = sent.filter_map(|piece| Some(json!({ "source": piece.source, "text": piece.text.as_ref()? }))).collect();
     json!({ "question": turn.ask.question, "answer": turn.answer, "basis": basis })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::append;
+
+    #[test]
+    fn appending_never_changes_what_was_written() {
+        let before = " 사람이  고친 글.\n\n둘째 문단 ";
+        assert_eq!(append(before, "\n새 글\n"), format!("{before}\n\n새 글"));
+        assert_eq!(append(before, " \n"), before);
+        assert_eq!(append("", "새 글"), "새 글");
+    }
 }

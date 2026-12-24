@@ -1,7 +1,7 @@
 'use strict';
 /* 내보내기. app.js의 상태와 배치를 읽기만 한다. */
 
-/* ---------- MD와 HTML ---------- */
+/* ---------- MD ---------- */
 // 아직 묶지 않은 글도 빠뜨리지 않는다.
 const sections = () => state.pending.length ? [...state.groups, { name: '미분류', items: state.pending }] : state.groups;
 
@@ -26,66 +26,124 @@ function toTalkMd() {
   return [`# ${mdText(state.title)}: 대화`, ...turns].join('\n\n') + '\n';
 }
 
+/* ---------- 보드의 사본 ----------
+   화면을 찍는 기능은 맥과 윈도우가 다르고 창 밖은 찍지 못한다. 그래서 화면의 요소를 복사해, HTML에는 그대로 담고 그림은 거기에서 자리와 색을 읽어 그린다.
+   색, 글꼴, 모서리는 스킨을 그대로 따른다. 그림에는 벽의 무늬를 %로 적은 타원 그러데이션과 위아래 그러데이션만,
+   그림자를 상자보다 커지지 않는 것만 그릴 수 있다. */
+const EDGE = 48;
+// 확대와 움직임, 마우스가 올라간 표시가 섞이지 않는 보이지 않는 사본. 다 쓰면 el을 지운다.
+function openStage() {
+  const b = bounds(), el = make('div', 'world'), boxes = [];
+  Object.assign(el.style, { visibility: 'hidden', transform: `translate(${EDGE - b.x}px,${EDGE - b.y}px)` });
+  const copy = (id, from, node) => {
+    const c = from.cloneNode(true), p = pos.get(id);
+    c.removeAttribute('id'); place(c, p); c.style.height = p.h + 'px'; el.append(c); boxes.push({ el: c, p, ...node });
+  };
+  if (isMap()) { const lines = linksEl.cloneNode(true); lines.removeAttribute('id'); el.append(lines); copy('root', $('root'), { root: true }); }
+  for (const g of state.groups) { copy(g.id, els.get(g.id), { g }); for (const i of g.items) copy(i.id, els.get(i.id), { g, i }); }
+  board.append(el);
+  return { el, boxes, w: b.w + EDGE * 2, h: b.h + EDGE * 2, left: EDGE - b.x, top: EDGE - b.y };
+}
+
+/* ---------- HTML ----------
+   사본과 앱의 스타일을 그대로 담은 파일 하나. 스크립트를 넣지 않고 실행도 막아, 보드의 글이 코드로 읽히는 실수가 생겨도 실행되지 않는다.
+   상세 보기는 popover로 연다. Safari 17, Chrome 114, Firefox 125보다 앞선 브라우저에서는 마우스를 올릴 때만 보인다. */
 const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const HTML_STYLE = 'body{max-width:960px;margin:48px auto;padding:0 24px;font:16px/1.6 "Apple SD Gothic Neo","Malgun Gothic",sans-serif;color:#1e272b;word-break:keep-all;overflow-wrap:anywhere}main{columns:260px;column-gap:24px;margin-bottom:40px}section{break-inside:avoid;margin:0 0 24px;padding:16px 18px;background:#f3f1ea}h2{margin:0 0 8px;font-size:18px}ul{margin:0;padding-left:20px}';
+const HTML_STYLE = `
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+html,body{height:auto}
+body{display:block;overflow:auto}
+*{transition:none!important}
+.app{display:block;width:max-content;min-width:100%}
+.board{min-width:100%;min-height:100vh;overflow:visible;cursor:default;touch-action:auto}
+.world *{cursor:default}
+.peek{position:absolute;padding:0;border:0;background:transparent}
+.detail{display:none;position:fixed;inset:16px 16px auto auto;z-index:1;width:min(380px,calc(100vw - 32px));height:auto;max-height:calc(100vh - 32px);margin:0;padding:18px 20px;overflow:auto;border:1px solid var(--chrome-line);border-radius:10px;background:var(--chrome);color:var(--chrome-ink);user-select:text;-webkit-user-select:text}
+.detail h2{margin:0 0 10px;font-size:17px;line-height:26px}
+.detail p,.detail ul{margin:0 0 8px;color:var(--chrome-sub)}
+.detail ul{padding-left:20px}
+.detail button{padding:5px 12px;border:1px solid var(--chrome-line);border-radius:7px;background:var(--chrome-2)}
+.detail:popover-open{display:block}
+@media (hover:hover){.peek:hover+.detail{display:block}}
+@media (max-width:640px){.detail{inset:auto 8px 8px 8px;width:auto;max-height:60vh}}`;
+// 글꼴이 다른 컴퓨터에서도 글이 상자 밑으로 넘치지 않게, 화면에서 줄이 바뀐 곳을 그대로 굳힌다.
+function freezeLines(el) {
+  const lines = linesOf(el.firstChild);
+  el.replaceChildren(...lines.flatMap(({ text }, n) => n ? [make('br'), text] : [text])); el.style.whiteSpace = 'nowrap';
+}
+// 상세 보기에 담는 것은 여기에 적은 것뿐이다. 대화, 자료의 원문, 앱 안의 번호를 넣지 않는다.
+function detailEl({ g, i }, id) {
+  const el = make('div', 'detail'), list = make('ul'), close = make('button', '', '닫기');
+  el.id = id; el.setAttribute('popover', '');
+  close.type = 'button'; close.setAttribute('popovertarget', id); close.setAttribute('popovertargetaction', 'hide');
+  el.append(make('h2', '', i ? i.text : g.name));
+  if (i) el.append(make('p', '', `「${g.name}」`), make('p', '', i.imported ? originOf(i) : i.ai ? 'AI가 정리한 글' : '직접 적은 글'));
+  else { list.append(...g.items.map(o => make('li', '', o.text))); el.append(list); }
+  el.append(close);
+  return el;
+}
 function toHtml() {
-  const board = sections().map(({ name, items }) => `<section><h2>${esc(name)}</h2><ul>${items.map(i => `<li>${esc(i.text)}${i.imported ? ` <small>(${esc(originOf(i))})</small>` : ''}</li>`).join('')}</ul></section>`).join('\n');
-  return `<!doctype html>
+  const s = openStage(), over = make('div');
+  try {
+    s.el.querySelectorAll('.txt').forEach(freezeLines);
+    s.el.querySelectorAll('.del, .g-act').forEach(el => el.remove());
+    s.el.querySelectorAll('button').forEach(el => el.replaceWith(Object.assign(make('span', el.className, el.textContent), { hidden: el.hidden })));
+    // 앱 안의 번호와 편집할 때 쓰는 속성을 뺀다.
+    for (const el of s.el.querySelectorAll('*')) for (const name of el.getAttributeNames()) if (/^(data-.*|aria-label|role|tabindex|title|contenteditable)$/.test(name)) el.removeAttribute(name);
+    s.boxes.forEach((box, n) => {
+      if (box.root) return;
+      const peek = make('button', 'peek'), id = `d${n}`, { x, y, w, h } = box.p;
+      peek.type = 'button'; peek.setAttribute('popovertarget', id); peek.setAttribute('aria-label', `${box.i ? box.i.text : box.g.name}, 상세 보기`);
+      Object.assign(peek.style, { left: `${x + s.left}px`, top: `${y + s.top}px`, width: `${w}px`, height: `${h}px` });
+      over.append(peek, detailEl(box, id));
+    });
+    s.el.style.visibility = '';
+    const css = [...document.styleSheets].flatMap(sheet => [...sheet.cssRules]).map(rule => rule.cssText).join('\n');
+    return `<!doctype html>
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(state.title)}</title>
-<style>${HTML_STYLE}</style>
+<style>${css}${HTML_STYLE}</style>
 </head>
 <body>
-<h1>${esc(state.title)}</h1>
-<main>
-${board}
+<main class="app" data-skin="${esc(conf.skin)}" data-mode="${conf.view}">
+<div class="board" style="width:${s.w}px;height:${s.h}px">
+${s.el.outerHTML}
+${over.innerHTML}
+</div>
 </main>
 </body>
 </html>
 `;
+  } finally { s.el.remove(); }
 }
 
-/* ---------- 보드를 그림으로 ----------
-   화면을 찍는 기능은 맥과 윈도우가 다르고 창 밖은 찍지 못한다. 그래서 화면 엔진이 계산한 자리와 색을 읽어 캔버스에 그린다.
-   색, 글꼴, 모서리는 스킨을 그대로 따른다. 벽의 무늬는 %로 적은 타원 그러데이션과 위아래 그러데이션만,
-   그림자는 상자보다 커지지 않는 것만 그릴 수 있다. */
-const EDGE = 48;
+/* ---------- 그림 ---------- */
 const MAX_SIDE = 16000, MAX_PIXELS = 6e7;  // 화면 엔진의 캔버스 한도보다 작게 잡은 값
 const byComma = s => s.split(/,(?![^(]*\))/).map(part => part.trim());
 const numbers = s => (s.match(/-?[\d.]+/g) || []).map(Number);
 
-function paintBoard() {
-  const b = bounds(), w = b.w + EDGE * 2, h = b.h + EDGE * 2;
-  const k = Math.min(2, MAX_SIDE / w, MAX_SIDE / h, Math.sqrt(MAX_PIXELS / (w * h)));
-  const canvas = make('canvas'), ctx = canvas.getContext('2d');
-  canvas.width = Math.round(w * k); canvas.height = Math.round(h * k);
-  ctx.scale(k, k);
-  paintWall(ctx, w, h);
-  ctx.translate(EDGE - b.x, EDGE - b.y);
-
-  // 화면의 확대와 움직임, 마우스가 올라간 표시가 섞이지 않도록 보이지 않는 사본을 만들어 잰다.
-  const stage = make('div', 'world'); stage.style.visibility = 'hidden';
-  const copy = (el, id) => { const c = el.cloneNode(true), p = pos.get(id); place(c, p); c.style.height = p.h + 'px'; stage.append(c); return c; };
-  const root = isMap() && copy($('root'), 'root');
-  const groups = state.groups.map(g => ({ el: copy(els.get(g.id), g.id), items: g.items.map(i => copy(els.get(i.id), i.id)) }));
-  board.append(stage);
-  try {
-    const o = stage.getBoundingClientRect(), pen = { ctx, k, at: r => ({ x: r.left - o.left, y: r.top - o.top, w: r.width, h: r.height }) };
-    if (root) { paths.forEach(p => paintShape(ctx, p)); paintBox(pen, root); paintText(pen, root); }
-    for (const { el, items } of groups) {
-      paintBox(pen, el); paintText(pen, el.querySelector('.g-title'));
-      for (const item of items) {
-        const badge = item.querySelector('.ai');
-        paintBox(pen, item); paintIcon(pen, item.querySelector('.kind')); paintText(pen, item.querySelector('.txt'));
-        if (!badge.hidden) { paintBox(pen, badge); paintText(pen, badge); }
-      }
-    }
-  } finally { stage.remove(); }
-  return { canvas, w, h };
+// 사본에서 part의 자리만 k배로 그린다.
+function paint(s, k, part) {
+  const canvas = make('canvas'), ctx = canvas.getContext('2d'), o = s.el.getBoundingClientRect();
+  canvas.width = Math.round(part.w * k); canvas.height = Math.round(part.h * k);
+  ctx.scale(k, k); ctx.translate(-part.x, -part.y);
+  paintWall(ctx, s.w, s.h);
+  ctx.translate(s.left, s.top);
+  const pen = { ctx, k, at: r => ({ x: r.left - o.left, y: r.top - o.top, w: r.width, h: r.height }) };
+  s.el.querySelectorAll('.links path').forEach(p => paintShape(ctx, p));
+  for (const { el, root, i } of s.boxes) {
+    paintBox(pen, el);
+    if (root) { paintText(pen, el); continue; }
+    if (!i) { paintText(pen, el.querySelector('.g-title')); continue; }
+    const badge = el.querySelector('.ai');
+    paintIcon(pen, el.querySelector('.kind')); paintText(pen, el.querySelector('.txt'));
+    if (!badge.hidden) { paintBox(pen, badge); paintText(pen, badge); }
+  }
+  return canvas;
 }
 function paintWall(ctx, w, h) {
   const cs = getComputedStyle(board);
@@ -172,19 +230,35 @@ async function encode(canvas, type) {
   if (!blob) throw new Error('보드가 너무 커서 그림으로 만들지 못했습니다.');
   return new Uint8Array(await blob.arrayBuffer());
 }
-const toPng = () => encode(paintBoard().canvas, 'image/png');
-// 보드 크기의 한 쪽짜리 PDF에 그림을 담는다.
+const pngScale = (w, h) => Math.min(2, MAX_SIDE / w, MAX_SIDE / h, Math.sqrt(MAX_PIXELS / (w * h)));
+async function toPng() {
+  const s = openStage();
+  try { return await encode(paint(s, pngScale(s.w, s.h), { x: 0, y: 0, w: s.w, h: s.h }), 'image/png'); } finally { s.el.remove(); }
+}
+// 큰 보드도 글자가 흐려지지 않게 조각으로 나눠 그린다. 조각 사이에 실금이 보이지 않게 조금 겹친다.
+const TILE = 3000, LAP = 2;
+async function paintTiles() {
+  const s = openStage(), tiles = [];
+  try {
+    for (let y = 0; y < s.h; y += TILE) for (let x = 0; x < s.w; x += TILE) {
+      const part = { x, y, w: Math.min(TILE + LAP, s.w - x), h: Math.min(TILE + LAP, s.h - y) }, canvas = paint(s, 2, part);
+      tiles.push({ ...part, width: canvas.width, height: canvas.height, image: await encode(canvas, 'image/jpeg') });
+    }
+  } finally { s.el.remove(); }
+  return { tiles, w: s.w, h: s.h };
+}
+// 보드 크기의 한 쪽짜리 PDF에 그림 조각을 이어 담는다.
 async function toPdf() {
-  const { canvas, w, h } = paintBoard(), image = await encode(canvas, 'image/jpeg');
+  const { tiles, w, h } = await paintTiles();
   // PDF의 한 쪽은 14400을 넘을 수 없다.
-  const unit = Math.min(.75, 14400 / w, 14400 / h), size = [w, h].map(n => (n * unit).toFixed(2)).join(' ');
-  const draw = `q ${size.replace(' ', ' 0 0 ')} 0 0 cm /Board Do Q`;
+  const unit = Math.min(.75, 14400 / w, 14400 / h), pt = n => (n * unit).toFixed(3);
+  const draw = tiles.map((t, n) => `q ${pt(t.w)} 0 0 ${pt(t.h)} ${pt(t.x)} ${pt(h - t.y - t.h)} cm /T${n} Do Q`).join('\n');
   const objects = [
     ['<< /Type /Catalog /Pages 2 0 R >>'],
     ['<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
-    [`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${size}] /Resources << /XObject << /Board 5 0 R >> >> /Contents 4 0 R >>`],
+    [`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pt(w)} ${pt(h)}] /Resources << /XObject << ${tiles.map((t, n) => `/T${n} ${n + 5} 0 R`).join(' ')} >> >> /Contents 4 0 R >>`],
     [`<< /Length ${draw.length} >>\nstream\n${draw}\nendstream`],
-    [`<< /Type /XObject /Subtype /Image /Width ${canvas.width} /Height ${canvas.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${image.length} >>\nstream\n`, image, '\nendstream'],
+    ...tiles.map(({ width, height, image }) => [`<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${image.length} >>\nstream\n`, image, '\nendstream']),
   ];
   const parts = [], starts = [], text = new TextEncoder();
   let length = 0;
@@ -212,14 +286,20 @@ async function saveTalk() {
 }
 async function exportAs(kind) {
   closePops();
-  const withTalk = $('withTalk').checked, picture = kind === 'png' || kind === 'pdf';
-  if (picture && !state.groups.length) return say('보드에 묶은 글이 없어 그림으로 만들 것이 없습니다');
+  const withTalk = $('withTalk').checked, shape = kind !== 'md';  // shape: 화면의 모양을 담는 형식
+  if (shape && !state.groups.length) return say('보드에 묶은 글이 없어 내보낼 모양이 없습니다');
   try {
     if (withTalk) await loadEarlier(true);
     if (withTalk && talk.earlier) return;  // 앞의 문답을 읽지 못했고, 까닭은 loadEarlier가 알렸다
     if (!await invoke('pick_export', { name: fileName(state.title), kind })) return;
-    const left = picture ? state.pending.length : 0, path = await invoke('write_export', await MAKERS[kind]());
-    say([`저장했습니다. ${path}`, left && `아직 묶지 않은 글 ${left}개는 넣지 않았습니다.`, withTalk && await saveTalk()].filter(Boolean).join(' '), withTalk ? 12000 : 8000);
+    const left = shape ? state.pending.length : 0, b = bounds(), small = kind === 'png' && pngScale(b.w + EDGE * 2, b.h + EDGE * 2) < .7;
+    const path = await invoke('write_export', await MAKERS[kind]());
+    say([
+      `저장했습니다. ${path}`,
+      left && `아직 묶지 않은 글 ${left}개는 넣지 않았습니다.`,
+      small && '보드가 커서 글자가 작게 담겼습니다. HTML이나 PDF가 더 잘 읽힙니다.',
+      withTalk && await saveTalk(),
+    ].filter(Boolean).join(' '), withTalk ? 12000 : 8000);
   } catch (e) { say(`내보내지 못했습니다. ${e.message || e}`, 15000); }
 }
 document.querySelectorAll('[data-x]').forEach(b => { b.onclick = () => exportAs(b.dataset.x); });

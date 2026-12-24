@@ -1,7 +1,7 @@
 'use strict';
 const callApp = window.__TAURI__.core.invoke;
 // AI를 부른 명령이 끝나면 상태표시줄(usage.js)이 사용량을 다시 본다.
-const CALLS_AI = new Set(['ask_ai', 'ask_talk', 'make_draft', 'continue_deck', 'run_digest', 'imagine']);
+const CALLS_AI = new Set(['ask_ai', 'ask_talk', 'make_draft', 'continue_deck', 'run_digest', 'imagine', 'remember']);
 function invoke(name, args) {
   const answer = callApp(name, args);
   if (CALLS_AI.has(name)) answer.then(usageMayChange, usageMayChange);
@@ -632,8 +632,9 @@ let owed = false; // 대화를 기다리느라 미룬 정리가 있으면 true
 // status: idle(시작 전), ask(질문이 나와 있음), wait(AI를 기다림), fail(why에 까닭)
 // earlier: 화면에 아직 올리지 않은 앞의 문답 개수. 저장하지 않는다.
 // sourceFirst: 다음 질문은 자료를 근거로 받는다. 저장하지 않는다.
+// memory: 오래된 문답을 이어 적은 기억 { text, count, due }. memoryAfter: 이어 적지 못했으면 이만큼 끝난 문답이 쌓일 때까지 다시 부르지 않는다. 저장하지 않는다.
 // ai: 마지막으로 부른 AI. 기다리는 동안 설정에서 다른 AI로 바꿔도 이 호출은 그대로 간다. 저장하지 않는다.
-const newTalk = () => ({ topic: '', skipped: [], skipped_sourced: [], turns: [], now: null, status: 'idle', why: null, since: 0, run: 0, call: 0, ai: '', resumed: '', past: [], queue: [], sourceFirst: false, earlier: 0 });
+const newTalk = () => ({ topic: '', skipped: [], skipped_sourced: [], turns: [], now: null, status: 'idle', why: null, since: 0, run: 0, call: 0, ai: '', resumed: '', past: [], queue: [], sourceFirst: false, earlier: 0, memory: null, memoryAfter: 0 });
 const talkOn = () => app.dataset.way === 'talk';
 const isSplit = () => talkOn() && !!(state.groups.length || state.pending.length || talk.turns.some(t => t.done));
 const leftPad = () => isSplit() ? (innerWidth <= 1180 ? 380 : 440) : 0;
@@ -690,7 +691,7 @@ async function callTalk() {
   while (current() && drag) await pause(100);
   if (!current()) return;
   clearInterval(tickTimer);
-  if (reply) receiveTalk(reply, groups, asked);
+  if (reply) { receiveTalk(reply, groups, asked); keepMemory(); }
   else { Object.assign(mine, { status: 'fail', why }); render(); renderTalk(true); }
   afterTalk();
 }
@@ -699,6 +700,42 @@ function stopTalk() {
   clearInterval(tickTimer);
   if (talk.call) stopCall(talk.call);
   Object.assign(talk, { status: 'fail', why: STOPPED, run: 0 });
+}
+
+/* ---------- 오래된 문답의 기억 ---------- */
+const doneCount = () => talk.earlier + talk.turns.filter(t => t.done).length;
+async function loadMemory() {
+  const mine = talk;
+  try { const memory = await invoke('load_memory', { topic: cur }); if (talk === mine) { mine.memory = memory; renderTalk(); } } catch (e) { if (talk === mine) say(`앞 문답의 기억을 읽지 못했습니다. ${e}`, 8000); }
+}
+// 문답이 쌓일 때마다 작은 모델이 이어 적는다. 실패하면 앞의 기억을 그대로 쓰고, 저절로 바로 다시 부르지 않는다.
+async function keepMemory() {
+  const mine = talk, topic = cur, ai = conf.ai;
+  if (!await stored() || talk !== mine) return;
+  await loadMemory();
+  if (talk !== mine || !mine.memory || !mine.memory.due || doneCount() < mine.memoryAfter) return;
+  mine.memoryAfter = doneCount() + 5; calls++; renderTalk();
+  try { const memory = await invoke('remember', { ai, call: nextCall(), topic }); if (talk === mine) { mine.memory = memory; renderTalk(); } }
+  catch (e) { if (talk === mine) say(`앞의 문답을 이어 적지 못해 앞의 기억을 그대로 씁니다. ${asFailure(e).text}`, 8000); }
+}
+async function saveMemory(text) {
+  const mine = talk;
+  try {
+    const memory = await invoke('save_memory', { topic: cur, text });
+    if (talk !== mine) return;
+    mine.memory = memory; delete mine.memoryDraft; renderTalk();
+    say(memory.text ? '고친 기억을 다음 질문부터 보냅니다' : '기억을 지웠습니다. 다음 질문부터 최근 문답 5개만 보내고, 앞으로 나눌 문답부터 새로 이어 적습니다', 8000);
+  } catch (e) { say(`기억을 저장하지 못했습니다. ${e}`, 10000); }
+}
+function memoryEl() {
+  const mine = talk, { memory } = mine;
+  if (!memory || !memory.text) return [];
+  const body = make('div'), text = make('textarea', 'find'), row = make('div', 'row');
+  Object.assign(text, { value: mine.memoryDraft ?? memory.text, maxLength: 500, spellcheck: false }); text.setAttribute('aria-label', '오래된 문답의 기억');
+  text.oninput = () => { mine.memoryDraft = text.value; };
+  row.append(button('btn', '고친 기억 저장', () => { if (text.value.trim()) saveMemory(text.value); else say('비우려면 「기억 지우기」를 눌러 주세요'); }), button('btn', '기억 지우기', () => saveMemory('')));
+  body.append(make('small', '', `앞의 문답 ${memory.count}개를 작은 모델이 줄여 적었습니다. 틀릴 수 있으니 고치거나 지워 주세요. 질문을 만들 때 오래된 문답 대신 함께 보냅니다. 자료를 보낸 질문은 답만 담았습니다.`), text, row);
+  return [fold('basis memory', 'memory', '오래된 문답의 기억', body)];
 }
 function afterTalk() { if (owed) { owed = false; renderDock(); organize(); } }
 function receiveTalk(reply, groups, asked) {
@@ -807,7 +844,7 @@ function renderTalk(toEnd) {
   $('wTalk').setAttribute('aria-pressed', talkOn()); $('wWrite').setAttribute('aria-pressed', !talkOn());
   const top = log.scrollTop;
   log.hidden = pastOpen || !talk.turns.length && !split; $('past').hidden = !pastOpen;
-  log.replaceChildren(...(talk.earlier ? [button('text', `앞의 문답 ${talk.earlier}개 더 보기`, () => loadEarlier())] : []), ...talk.turns.map((t, n) => turnEl(t, n === talk.turns.length - 1)));
+  log.replaceChildren(...memoryEl(), ...(talk.earlier ? [button('text', `앞의 문답 ${talk.earlier}개 더 보기`, () => loadEarlier())] : []), ...talk.turns.map((t, n) => turnEl(t, n === talk.turns.length - 1)));
   log.scrollTop = toEnd ? log.scrollHeight : top;
   renderNow(); $('now').hidden = pastOpen;
   if (pastOpen) renderPastNote();
@@ -1038,7 +1075,7 @@ function show(id, { topic, earlier, modified, path }) {
   $('folderNow').textContent = path; inp.disabled = ans.disabled = false;
   state.pending.forEach(i => tried.add(i.id));
   if (talk.status === 'ask' && talk.turns.length) { const day = dayOf(modified); talk.resumed = `${day === '오늘' ? day : `${day}에`} 멈춘 질문에서 이어집니다.`; }
-  render(); renderTalk(true); grow(); fit(false); focusInput(); findRelated(); showSources();
+  render(); renderTalk(true); grow(); fit(false); focusInput(); findRelated(); showSources(); loadMemory();
 }
 async function listTopics() {
   await saved();

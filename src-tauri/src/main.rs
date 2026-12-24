@@ -11,6 +11,7 @@ mod feedback;
 mod folder;
 mod guard;
 mod make;
+mod memory;
 mod moving;
 mod past;
 mod read;
@@ -76,6 +77,9 @@ fn main() {
             ai::stop_ai,
             past::find_past,
             past::stop_past,
+            memory::load_memory,
+            memory::save_memory,
+            memory::remember,
             digest::plan_digest,
             digest::run_digest,
             digest::list_digests,

@@ -4,6 +4,7 @@ use crate::deck::CONTINUING;
 use crate::digest::{DIGESTING, IMAGINING, MERGING};
 use crate::evidence::{self, Budget, Chosen, Passage};
 use crate::make::MAKING;
+use crate::memory::{self, RECALL_PROMPT, REMEMBERING};
 use crate::source;
 use crate::store::{self, Ask, Choice};
 use crate::usage;
@@ -63,7 +64,7 @@ const MATERIAL_PROMPT: &str = include_str!("material-prompt.md");
 /// 가져온 대화에서 보드에 넣은 글을 함께 보낼 때만 덧붙인다. 만들기도 함께 쓴다.
 pub const IMPORTED_PROMPT: &str = include_str!("imported-prompt.md");
 /// 보내지 않는 자료를 근거로 한 질문의 자리에 넣는 말. 하나라도 넣었으면 그 지시문을 덧붙인다.
-const WITHHELD: &str = "(보내지 않는 자료를 근거로 한 질문)";
+pub const WITHHELD: &str = "(보내지 않는 자료를 근거로 한 질문)";
 const WITHHELD_PROMPT: &str = include_str!("withheld-prompt.md");
 /// 보드의 글을 덜어 내고 보낼 때만 덧붙인다.
 const BOARD_PROMPT: &str = include_str!("board-prompt.md");
@@ -303,11 +304,15 @@ pub async fn ask_talk(
     let mut more = if past.is_some() { PAST_PROMPT.to_string() } else { String::new() };
     let mut job = &TALK;
     let passages = source::allowed(&app, &topic, ai)?;
+    let about = talk_about(&request);
+    let about: Vec<(&str, f64)> = about.iter().map(|(text, weight)| (text.as_str(), *weight)).collect();
+    if memory::recall(&app, &topic, &mut request, &about, TALK_RECENT) {
+        more.push_str(RECALL_PROMPT);
+    }
+    // 기억과 함께 더한 옛 문답도 거치도록 그 뒤에 한다.
     if withhold(&mut request, &passages) {
         more.push_str(WITHHELD_PROMPT);
     }
-    let about = talk_about(&request);
-    let about: Vec<(&str, f64)> = about.iter().map(|(text, weight)| (text.as_str(), *weight)).collect();
     if evidence::trim_board(&mut request["board"], &about) {
         more.push_str(BOARD_PROMPT);
     }
@@ -394,7 +399,7 @@ pub fn stop_all() {
 
 /// 이 앱이나 측정 도구가 AI에 보낸 글이면 true다.
 pub fn is_own_prompt(text: &str) -> bool {
-    [GROUPING, TALK, MAKING, CONTINUING, DIGESTING, MERGING, IMAGINING].iter().any(|job| {
+    [GROUPING, TALK, MAKING, CONTINUING, DIGESTING, MERGING, IMAGINING, REMEMBERING].iter().any(|job| {
         let first_line = job.prompt.lines().next().unwrap_or(job.prompt);
         text.trim_start().starts_with(first_line)
     })

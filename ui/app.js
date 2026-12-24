@@ -24,8 +24,8 @@ const X = '<svg class="ic" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l
 /* ---------- 상태 ---------- */
 let cur = '', state, calls = 0;  // 열어 둔 주제의 번호, 되돌릴 수 있는 보드, 이 주제에서 AI를 부른 횟수
 let view = { x: 0, y: 0, k: 1 }, history = [], timer = 0, toastTimer = 0;
-let busy = null;    // 글을 묶는 AI를 기다리는 동안 { count, ids, call }
-let failed = null;  // 글 묶기가 실패했으면 { text, retry }
+let busy = null;    // 글을 묶는 AI를 기다리는 동안 { count, ids, call, ai }
+let failed = null;  // 글 묶기가 실패했으면 { text, retry, ai }
 // 한 번 보냈거나 되돌려 놓은 글. 이런 글만 남았을 때는 저절로 AI를 부르지 않는다.
 const tried = new Set();
 const conf = { when: 'auto', ai: 'Claude Code', skin: 'studio', view: 'note' };
@@ -102,7 +102,9 @@ function showSaved(ok) {
   $('savedNote').hidden = ok === null;
   $('savedNote').textContent = ok ? '대화와 보드를 저장했습니다. 나중에 왼쪽 위 「주제 목록」에서 이 주제를 고르면 이어 갈 수 있습니다.' : '저장하지 못했습니다. 더 적거나 고치면 다시 저장합니다. 그 전에 앱을 끄면 저장하지 못한 글이 사라집니다.';
 }
-function saveSettings() { invoke('save_settings', { settings: conf }).catch(e => say(`설정을 저장하지 못했습니다. ${e}`, 15000)); }
+// 잇달아 바꿔도 앞의 저장이 끝난 뒤 저장해 마지막에 고른 값이 남는다.
+let settingsSaving = Promise.resolve();
+function saveSettings() { settingsSaving = settingsSaving.then(() => invoke('save_settings', { settings: conf })).catch(e => say(`설정을 저장하지 못했습니다. ${e}`, 15000)); }
 
 /* ---------- 크기 재기 ---------- */
 const cache = new Map();
@@ -263,14 +265,14 @@ function renderDock() {
   $('chips').scrollTop = 1e5;
   const h = $('trayH');
   if (failed) {
-    const other = otherAi();
+    const other = failed.ai === conf.ai ? otherAi() : conf.ai;
     h.innerHTML = '<span class="bad"></span><span class="act"><button class="small" id="swap"></button></span>';
     h.firstChild.textContent = failed.text + (n ? ` 글 ${n}개는 여기 그대로 있습니다.` : ' 보드의 글은 그대로 있습니다.');
     $('swap').textContent = `${other}로 바꿔 정리`;
     $('swap').onclick = () => { const { retry } = failed; failed = null; setAi(other); render(); retry(); };
   } else {
     h.innerHTML = '<b></b><span></span>';
-    h.children[0].textContent = busy ? `${conf.ai}가 묶는 중` : n ? `미분류 ${n}` : '여기에 놓으면 미분류로 옮깁니다';
+    h.children[0].textContent = busy ? `${busy.ai}가 묶는 중` : n ? `미분류 ${n}` : '여기에 놓으면 미분류로 옮깁니다';
     h.children[1].textContent = busy ? `글 ${busy.count}개` : n > ready ? `「자료」에서 확인하기 전에는 보내지 않을 가져온 글 ${n - ready}개` : owed ? '대화의 답이 오면 정리합니다' : conf.when === 'auto' && hasUntried() ? '입력을 멈추면 3초 뒤 정리합니다' : '';
   }
   $('go').disabled = !ready || !!busy || owed; $('go').textContent = busy ? '묶는 중' : ready ? `${ready}개 정리하기` : '정리하기';
@@ -338,10 +340,10 @@ async function askAi(groups, items, retry) {
     new_items: items.map(number),
   };
   const ids = new Set(items.map(i => i.id));
-  const job = busy = { count: items.length, ids, call: nextCall() };
+  const job = busy = { count: items.length, ids, call: nextCall(), ai: conf.ai };
   failed = null; calls++; renderDock();
   let answer = null;
-  try { answer = await invoke('ask_ai', { ai: conf.ai, call: job.call, request }); } catch (e) { if (busy === job) failed = { text: asFailure(e).text, retry }; }
+  try { answer = await invoke('ask_ai', { ai: job.ai, call: job.call, request }); } catch (e) { if (busy === job) failed = { text: asFailure(e).text, retry, ai: job.ai }; }
   // 끄는 중에 보드를 다시 그리면 손에 든 글이 튄다.
   while (busy === job && drag) await pause(100);
   // 기다리는 동안 다른 주제로 옮겼으면 버린다.
@@ -435,7 +437,6 @@ const inside = (r, p, pad = 0) => p.x >= r.x - pad && p.x <= r.x + r.w + pad && 
 board.addEventListener('pointerdown', e => {
   if (e.button || e.target.closest('button,[contenteditable=plaintext-only]')) return;
   if (document.activeElement && document.activeElement.isContentEditable) document.activeElement.blur();
-  closePops();
   const it = e.target.closest('.item'), gr = e.target.closest('.group');
   drag = { type: it ? 'item' : gr ? 'group' : 'pan', el: it || gr, sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y, on: false, id: e.pointerId, title: !!e.target.closest('.g-title') };
   if (it) { const p = pos.get(it.dataset.i), w = toWorld(e.clientX, e.clientY); drag.dx = w.x - p.x; drag.dy = w.y - p.y; }
@@ -613,7 +614,8 @@ let talk, runs = 0, tickTimer = 0, draftTimer = 0, hintsOpen = false, nowKey = '
 let owed = false; // 대화를 기다리느라 미룬 정리가 있으면 true
 // status: idle(시작 전), ask(질문이 나와 있음), wait(AI를 기다림), fail(why에 까닭)
 // sourceFirst: 다음 질문은 자료를 근거로 받는다. 저장하지 않는다.
-const newTalk = () => ({ topic: '', skipped: [], skipped_sourced: [], turns: [], now: null, status: 'idle', why: null, since: 0, run: 0, call: 0, resumed: '', past: [], queue: [], sourceFirst: false });
+// ai: 마지막으로 부른 AI. 기다리는 동안 설정에서 다른 AI로 바꿔도 이 호출은 그대로 간다. 저장하지 않는다.
+const newTalk = () => ({ topic: '', skipped: [], skipped_sourced: [], turns: [], now: null, status: 'idle', why: null, since: 0, run: 0, call: 0, ai: '', resumed: '', past: [], queue: [], sourceFirst: false });
 const talkOn = () => app.dataset.way === 'talk';
 const isSplit = () => talkOn() && !!(state.groups.length || state.pending.length || talk.turns.some(t => t.done));
 const leftPad = () => isSplit() ? (innerWidth <= 1180 ? 380 : 440) : 0;
@@ -652,7 +654,7 @@ function talkRequest() {
 }
 async function callTalk() {
   const mine = talk, run = ++runs;
-  Object.assign(mine, { status: 'wait', why: null, now: null, since: Date.now(), run, call: 0, resumed: '' }); hintsOpen = false;
+  Object.assign(mine, { status: 'wait', why: null, now: null, since: Date.now(), run, call: 0, ai: '', resumed: '' }); hintsOpen = false;
   clearInterval(tickTimer); tickTimer = setInterval(() => { if ($('sec')) $('sec').textContent = seconds(); }, 1000);
   render(); renderTalk(true); findRelated();
   // 멈추거나, 다시 보내거나, 다른 주제로 옮기면 거짓이 된다. 그 뒤에 온 답은 버린다.
@@ -661,9 +663,9 @@ async function callTalk() {
   if (!current()) return;
   if (!sendable().length) mine.sourceFirst = false;
   const { request, groups } = talkRequest(), asked = openTurn() ? [] : freshPast();
-  mine.call = nextCall(); calls++;
+  mine.call = nextCall(); mine.ai = conf.ai; calls++;
   let reply = null, why = null;
-  try { reply = await invoke('ask_talk', { ai: conf.ai, call: mine.call, topic: cur, request }); } catch (e) { why = asFailure(e); }
+  try { reply = await invoke('ask_talk', { ai: mine.ai, call: mine.call, topic: cur, request }); } catch (e) { why = asFailure(e); }
   while (current() && drag) await pause(100);
   if (!current()) return;
   clearInterval(tickTimer);
@@ -800,11 +802,11 @@ function renderNow() {
   } else if (status === 'wait') {
     const bones = make('div', 'bones'), row = make('div', 'row'), sec = make('b', '', seconds()); sec.id = 'sec';
     bones.append(make('i'), make('i'));
-    const line = make('p', '', `${conf.ai}가 ${openTurn() ? '답을 읽고 보드에 붙일 글을 고르는 중 ' : freshPast().length ? '지난 작업을 읽고 질문을 고르는 중 ' : talk.sourceFirst ? '자료의 발췌를 읽고 질문을 고르는 중 ' : '다음 질문을 고르는 중 '}`); line.append(sec);
+    const line = make('p', '', `${talk.ai || conf.ai}가 ${openTurn() ? '답을 읽고 보드에 붙일 글을 고르는 중 ' : freshPast().length ? '지난 작업을 읽고 질문을 고르는 중 ' : talk.sourceFirst ? '자료의 발췌를 읽고 질문을 고르는 중 ' : '다음 질문을 고르는 중 '}`); line.append(sec);
     row.append(line, button('btn', '멈추기', () => { stopTalk(); render(); renderTalk(true); afterTalk(); }));
     box.append(bones, row);
   } else if (status === 'fail') {
-    const swap = otherAi(), limit = why.kind === 'limit', row = make('div', 'row');
+    const swap = otherAi(), limit = why.kind === 'limit' && talk.ai === conf.ai, row = make('div', 'row');
     box.append(make('p', 'bad', why.text));
     box.append(make('p', '', '적은 답은 대화에 그대로 있고, 보드도 바뀌지 않았습니다.' + (limit ? ` ${swap}로 바꿔도 지금까지의 대화가 이어집니다.` : '')));
     const again = button('btn' + (limit ? '' : ' main'), '다시 보내기', () => { callTalk(); ans.focus(); });
@@ -1013,6 +1015,14 @@ $('newBoard').onclick = newTopic;
 function closePops() { document.querySelectorAll('.pop').forEach(p => { p.hidden = true; }); document.querySelectorAll('[data-pop]').forEach(b => b.setAttribute('aria-expanded', 'false')); }
 function openPop(name) { const p = $('pop-' + name), was = !p.hidden; closePops(); if (was) return; if (name === 'boards') { $('boardFind').value = ''; listTopics(); } else if (name === 'set' || name === 'ai') showInstalled(); p.hidden = false; document.querySelector(`[data-pop=${name}]`).setAttribute('aria-expanded', 'true'); }
 document.querySelectorAll('[data-pop]').forEach(b => { b.onclick = () => openPop(b.dataset.pop); });
+// 바깥을 누르면 위에 뜬 것부터 하나씩 닫는다. 펼침 창은 어디를 눌러도, 자료 화면은 빈 곳을 눌렀을 때만 닫는다.
+// 자료 화면은 옆에 두고 보드의 글을 옮기거나 답을 적기도 하고, 읽는 중에는 결과를 보여 줄 자리다. 고르거나 적던 것은 다시 열면 그대로 있다.
+const NOT_BLANK = 'button,input,textarea,select,summary,label,.item,.group,.sheet,.feedback,.toast';
+addEventListener('pointerdown', e => {
+  if (e.target.closest('.pop,[data-pop]')) return;
+  if (document.querySelector('.pop:not([hidden])')) closePops();
+  else if (!sheet.hidden && !working && !e.target.closest(NOT_BLANK)) openSheet(false);
+}, true);
 document.querySelectorAll('input[name=when]').forEach(r => { r.onchange = () => { conf.when = r.value; saveSettings(); renderDock(); schedule(); }; });
 document.querySelectorAll('input[name=ai]').forEach(r => { r.onchange = () => chooseAi(r.value); });
 // 설정과 상태표시줄에서 사람이 AI를 고르는 길

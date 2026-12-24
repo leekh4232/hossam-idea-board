@@ -258,7 +258,7 @@ const COMMANDS = {
   list_drafts: command({ topic: text }, function ({ topic }) { return { items: this.kept('drafts', topic), problems: [] }; }),
   save_draft: command({ topic: text, draft: Draft }, function ({ topic, draft }) { this.put(this.file('drafts', topic, draft.id), draft); }),
   delete_draft: command({ topic: text, id: text }, function ({ topic, id }) { this.disk.delete(this.file('drafts', topic, id)); }),
-  pick_source: command({}, function () { const p = this.picks.shift(); return p ? this.add(p.origin, p.name, p.pieces) : null; }),
+  pick_source: command({ topic: text }, function () { const p = this.picks.shift(); return p ? { added: [this.add(p.origin, p.name, p.pieces)], known: [], missed: [] } : null; }),
   paste_source: command({ name: text, text }, function ({ name, text: pasted }) {
     const pieces = this.pastes.get(pasted.trim()) || refuse('대역이 모르는 글입니다.');
     return this.add({ from: 'paste', format: /^#/m.test(pasted) ? 'md' : 'txt', at: '' }, name.trim() || '붙여 넣은 글', pieces);

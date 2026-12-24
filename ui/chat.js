@@ -69,6 +69,8 @@ async function runDigest(digest, ai) {
     if (!next) return;
     digest = next; digests.set(digest.id, digest);
     if (panel.name === 'digest') Object.assign(panel, { digest, chosen: new Set() });
+    // 보내도 된다는 확인은 AI마다 받으므로, 다른 AI로 바꿨으면 다음 단계는 사람이 이어 갈 때 부른다.
+    if (conf.ai !== ai && !isWhole(digest)) { renderSheet(); return say(`AI를 바꿔 여기까지만 정리했습니다. 「이어서 정리하기」를 누르면 ${conf.ai}로 이어 갑니다`, 8000); }
   }
   renderSheet(); say('정리했습니다. 원문과 맞는지 확인해 주세요');
 }
@@ -259,7 +261,7 @@ function foundEl(d, f) {
 }
 function chatsPanel() {
   const row = make('div', 'row'), list = make('div', 'sources'), kept = chatsKept();
-  row.append(button('btn main', '파일 고르기', pickChat), button('btn', '대화 붙여 넣기', () => go({ name: 'paste', chat: true })), button('btn', '자료 목록으로', toList));
+  row.append(...addButtons(true), button('btn', '자료 목록으로', toList));
   if (bundle) row.append(button('btn', `「${bundle.name}」의 목록 보기`, () => go({ name: 'bundle' })));
   list.append(...kept.map(sourceEl));
   return [

@@ -100,6 +100,10 @@ $('fbOut').onclick = async () => {
   const done = await invoke('sign_out_feedback'); fbShowLogin();
   fbSay(`${done ? '이 컴퓨터의 로그인 정보를 지웠습니다.' : '이 컴퓨터의 자격 증명 저장소에서 로그인 정보를 지우지 못했습니다.'} 앱에 준 허용까지 거두려면 `, fbLink('revoke', 'GitHub 설정'), '에서 해제하세요.');
 };
+// 창 바깥을 누르면 쓴 글을 남기고 닫는다. 보내는 중이거나, 창 안에서 글을 고르다 바깥에서 놓았을 때는 닫지 않는다.
+let fbOutside = false;
+fbBox.onpointerdown = e => { const r = fbBox.getBoundingClientRect(); fbOutside = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom; };
+fbBox.onclick = e => { if (e.target === fbBox && fbOutside && !fbRun) fbLeave(); };
 fbBox.oncancel = e => { e.preventDefault(); fbLeave(); };
 // Esc를 거듭 누르면 막지 못하고 닫히는 화면 엔진이 있어, 보내는 중이면 다시 연다.
 fbBox.onclose = () => { if (fbRun) fbBox.showModal(); };

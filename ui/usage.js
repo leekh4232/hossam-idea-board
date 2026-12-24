@@ -64,7 +64,6 @@ aiMenu.addEventListener('keydown', e => {
   all[(all.indexOf(document.activeElement) + step + all.length) % all.length].focus();
 });
 aiMenu.addEventListener('focusout', e => { if (e.relatedTarget && !$('status').contains(e.relatedTarget)) closePops(); });
-addEventListener('pointerdown', e => { if (!aiMenu.hidden && !$('status').contains(e.target)) closePops(); });
 
 setInterval(checkUsage, 30000);
 // 다른 창에서 로그인을 바꾸고 돌아왔을 수 있다.

@@ -8,7 +8,7 @@ use crate::evidence::{self, Passage};
 use crate::guard;
 use crate::past::topic_terms;
 use crate::read::Reading;
-use crate::source::{self, apart, now_millis, Fresh, From, InFolder, Origin, Source};
+use crate::source::{self, apart, now_millis, Batch, Fresh, From, InFolder, Missed, Origin, Source};
 use crate::store::{self, Kept};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering as Order;
@@ -225,30 +225,56 @@ fn settle(folder: &mut Folder, walk: Walk) {
 
 /* ---------- 등록과 다시 살피기 ---------- */
 
-/// 취소했으면 None이다. 이미 등록한 폴더이면 다시 살핀다.
+/// 취소했으면 None이다. 이미 등록한 폴더는 다시 살피고, added와 known에 함께 넣는다.
 #[tauri::command]
-pub async fn pick_folder(app: AppHandle, window: WebviewWindow, topic: String) -> Result<Option<Folder>, String> {
+pub async fn pick_folder(app: AppHandle, window: WebviewWindow, topic: String) -> Result<Option<Batch<Folder>>, String> {
     let dialog = window.dialog().file().set_parent(&window).set_title("폴더 등록");
-    let Some(choice) = apart(move || Ok(dialog.blocking_pick_folder())).await? else { return Ok(None) };
-    let path = choice.into_path().map_err(|e| e.to_string())?;
+    let Some(choices) = apart(move || Ok(dialog.blocking_pick_folders())).await? else { return Ok(None) };
     apart(move || {
-        let root = guard::plain(&guard::resolve(&path)?);
-        let name = root.file_name().unwrap_or(root.as_os_str()).to_string_lossy().into_owned();
-        let root = root.to_str().ok_or("폴더 이름에 읽을 수 없는 글자가 있어 등록하지 못했습니다.")?.to_string();
-        let known = list_folders(app.clone(), topic.clone())?.items.into_iter().find(|folder| folder.root == root);
-        let folder = known.unwrap_or_else(|| Folder {
-            id: format!("f{}", now_millis()),
-            name,
-            root,
-            scanned_at: 0,
-            files: Vec::new(),
-            last: 0,
-            gone: Vec::new(),
-            notes: Vec::new(),
-        });
-        scan(&app, &topic, folder).map(Some)
+        let mut known = list_folders(app.clone(), topic.clone())?.items;
+        let mut batch = Batch::new();
+        // 한꺼번에 여러 개를 등록해도 번호가 겹치지 않게 한다.
+        let mut next = known.iter().filter_map(|folder| folder.id.strip_prefix('f')?.parse().ok()).fold(now_millis(), |next, id: u64| next.max(id + 1));
+        for choice in choices {
+            let path = choice.into_path().map_err(|e| e.to_string())?;
+            let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
+            let registered = root_of(&path).and_then(|(name, root)| {
+                let old = known.iter().position(|folder| folder.root == root).map(|at| known.swap_remove(at));
+                let is_old = old.is_some();
+                let folder = old.unwrap_or_else(|| Folder {
+                    id: format!("f{next}"),
+                    name,
+                    root,
+                    scanned_at: 0,
+                    files: Vec::new(),
+                    last: 0,
+                    gone: Vec::new(),
+                    notes: Vec::new(),
+                });
+                next += 1;
+                Ok((scan(&app, &topic, folder)?, is_old))
+            });
+            match registered {
+                Ok((folder, is_old)) => {
+                    if is_old {
+                        batch.known.push(folder.name.clone());
+                    }
+                    batch.added.push(folder);
+                }
+                Err(why) => batch.missed.push(Missed { name, why }),
+            }
+        }
+        Ok(Some(batch))
     })
     .await
+}
+
+/// 등록할 폴더의 이름과, 링크를 푼 자리.
+fn root_of(path: &Path) -> Result<(String, String), String> {
+    let root = guard::plain(&guard::resolve(path)?);
+    let name = root.file_name().unwrap_or(root.as_os_str()).to_string_lossy().into_owned();
+    let root = root.to_str().ok_or("폴더 이름에 읽을 수 없는 글자가 있어 등록하지 못했습니다.")?;
+    Ok((name, root.into()))
 }
 
 #[tauri::command(async)]
@@ -343,8 +369,11 @@ pub fn search_folder(app: AppHandle, topic: String, id: String, about: String) -
     let mut units: Vec<Unit> = Vec::new();
     let mut kept: Vec<String> = Vec::new();
     for source in source::list_sources(app.clone(), topic)?.items {
-        let Some(place) = source.origin.folder.as_ref().filter(|place| place.root == folder.root) else { continue };
-        kept.push(place.path.clone());
+        // 파일로 골랐거나 다른 등록 폴더에서 보관한 사본도 같은 파일이면 다시 읽지 않는다.
+        let listed = folder.files.iter().find(|file| source.chat.is_none() && place(&folder.root, &file.path) == Path::new(&source.origin.at));
+        let inside = source.origin.folder.as_ref().filter(|inside| inside.root == folder.root);
+        let Some(path) = listed.map(|file| &file.path).or(inside.map(|inside| &inside.path)) else { continue };
+        kept.push(path.clone());
         if source.using && source.blocked.is_none() {
             units.push(Unit::Kept(source));
         }

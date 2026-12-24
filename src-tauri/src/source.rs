@@ -13,7 +13,7 @@ use crate::past::hide_secrets;
 use crate::read::{self, Kind, Reading, Who};
 use crate::store::{self, Kept};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -118,7 +118,7 @@ pub struct Source {
     pub pieces: Vec<Excerpt>,
     /// 내려받은 AI 대화이면 있다. 자료와 달리 질문과 만들기에는 보내지 않고, 정리할 때만 보낸다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    chat: Option<Chat>,
+    pub chat: Option<Chat>,
     /// 원본이 읽지 않기로 한 자리에 있어 보내지 않는 까닭. 보관하지 않고 화면에 줄 때마다 새로 본다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked: Option<String>,
@@ -167,13 +167,67 @@ fn file_name_of(path: &Path) -> String {
     path.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }
 
-/// 취소했으면 None이다.
+/// 한 번에 여럿을 고른 결과. 하나를 등록하지 못해도 나머지는 등록한다.
+#[derive(Serialize)]
+pub struct Batch<T> {
+    pub added: Vec<T>,
+    /// 이미 등록해 둔 것의 이름.
+    pub known: Vec<String>,
+    pub missed: Vec<Missed>,
+}
+
+#[derive(Serialize)]
+pub struct Missed {
+    pub name: String,
+    pub why: String,
+}
+
+impl<T> Batch<T> {
+    pub fn new() -> Self {
+        Batch { added: Vec::new(), known: Vec::new(), missed: Vec::new() }
+    }
+}
+
+/// 취소했으면 None이다. 이 주제에 이미 보관한 파일은 다시 읽지 않는다.
 #[tauri::command]
-pub async fn pick_source(window: WebviewWindow, fresh: State<'_, Fresh>) -> Result<Option<Source>, String> {
-    let Some(path) = pick_file(window, "자료 고르기", &EXTENSIONS).await? else { return Ok(None) };
-    let format = format_of(&path).ok_or("MD, TXT, ipynb, PDF, docx 파일만 읽습니다.")?;
-    let origin = Origin { from: From::File, format: format.into(), at: path.display().to_string(), folder: None };
-    add(fresh, origin, file_name_of(&path), None, None).await.map(Some)
+pub async fn pick_source(
+    app: AppHandle,
+    window: WebviewWindow,
+    fresh: State<'_, Fresh>,
+    topic: String,
+) -> Result<Option<Batch<Source>>, String> {
+    let dialog = window.dialog().file().set_parent(&window).set_title("자료 고르기").add_filter("읽을 수 있는 파일", &EXTENSIONS);
+    let Some(choices) = apart(move || Ok(dialog.blocking_pick_files())).await? else { return Ok(None) };
+    let mut have = apart(move || kept_files(app, topic)).await?;
+    let mut batch = Batch::new();
+    for choice in choices {
+        let path = choice.into_path().map_err(|e| e.to_string())?;
+        let name = file_name_of(&path);
+        match add_file(&fresh, &path, &mut have).await {
+            Ok(Some(source)) => batch.added.push(source),
+            Ok(None) => batch.known.push(name),
+            Err(why) => batch.missed.push(Missed { name, why }),
+        }
+    }
+    Ok(Some(batch))
+}
+
+/// 보관한 자료의 원본이 있는 자리. 링크를 풀어 견준다.
+fn kept_files(app: AppHandle, topic: String) -> Result<HashSet<PathBuf>, String> {
+    let sources = list_sources(app, topic)?.items.into_iter();
+    let files = sources.filter(|source| source.chat.is_none() && matches!(source.origin.from, From::File));
+    Ok(files.map(|source| std::fs::canonicalize(&source.origin.at).map_or(source.origin.at.into(), |real| guard::plain(&real))).collect())
+}
+
+/// have에 있는 파일이면 None이다.
+async fn add_file(fresh: &State<'_, Fresh>, path: &Path, have: &mut HashSet<PathBuf>) -> Result<Option<Source>, String> {
+    let format = format_of(path).ok_or("MD, TXT, ipynb, PDF, docx 파일만 읽습니다.")?;
+    let at = guard::plain(&guard::resolve(path)?);
+    let origin = Origin { from: From::File, format: format.into(), at: at.display().to_string(), folder: None };
+    if !have.insert(at) {
+        return Ok(None);
+    }
+    add(fresh.clone(), origin, file_name_of(path), None, None).await.map(Some)
 }
 
 /// 묶음이면 대화의 목록을, MD나 TXT이면 읽은 대화를 준다.

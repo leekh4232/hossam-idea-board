@@ -8,7 +8,11 @@ const isMarkdown = file => /\.(md|markdown)$/i.test(file.path);
 const isEntry = file => /(^|\/)slides\.md$/i.test(file.path);
 // 이어 쓸 수 있는 슬라이드 파일. Slidev가 기본으로 여는 slides.md를 앞에 둔다.
 const decksOf = folder => { const files = folder.files.filter(isMarkdown); return [...files.filter(isEntry), ...files.filter(f => !isEntry(f))]; };
-const keptFrom = (folder, file) => sources.find(({ origin }) => origin.folder && origin.folder.root === folder.root && origin.folder.path === file.path);
+// 파일로 골랐거나 다른 등록 폴더에서 보관한 사본도 같은 파일이면 찾는다.
+function keptFrom({ root }, { path }) {
+  const slash = root.startsWith('/') ? '/' : '\\', at = [root.endsWith(slash) ? root.slice(0, -1) : root, ...path.split('/')].join(slash);
+  return sources.find(s => !s.chat && s.origin.at === at);
+}
 function putFolder(folder) {
   const at = folders.findIndex(f => f.id === folder.id);
   if (at < 0) folders.push(folder); else folders[at] = folder;
@@ -18,14 +22,18 @@ function putFolder(folder) {
 const openFolder = folder => go({ name: 'folder', heading: folder.name, id: folder.id, find: '', about: talk.topic || state.title, limit: PIECES_SHOWN });
 async function pickFolder() {
   const topic = cur;
-  const folder = await work('폴더를 살피는 중', false, async () => {
+  const result = await work('폴더를 살피는 중', false, async () => {
     if (!await topicKept()) throw '주제를 저장하지 못해 폴더를 등록하지 않았습니다.';
-    const picked = await invoke('pick_folder', { topic });
+    const got = await invoke('pick_folder', { topic });
     // 기다리다 그만뒀어도 등록은 끝나 있으므로 목록에는 넣는다.
-    if (picked && cur === topic) putFolder(picked);
-    return picked;
+    if (got && cur === topic) got.added.forEach(putFolder);
+    if (got && !got.added.length && got.missed.length === 1) throw got.missed[0].why;
+    return got;
   });
-  if (folder) { openFolder(folder); say(`폴더를 등록했습니다. 읽을 수 있는 파일 ${folder.files.length}개를 찾았고, 아무것도 보내지 않았습니다`, 6000); }
+  if (!result) return;
+  const { added, known, missed } = result, count = added.length - known.length;
+  if (added.length === 1 && !missed.length) openFolder(added[0]); else { toList(); showMissed(missed); }
+  say([count && `폴더 ${count}개를 등록했습니다`, known.length && `이미 등록한 폴더는 다시 살폈습니다(${known.join(', ')})`, missed.length && `${missed.length}개는 등록하지 못했습니다`, added.length && `읽을 수 있는 파일은 모두 ${added.reduce((sum, f) => sum + f.files.length, 0)}개이고, 아무것도 보내지 않았습니다`].filter(Boolean).join('. '), 8000);
 }
 async function rescanFolder(folder) {
   const topic = cur, now = await work('폴더를 다시 살피는 중', false, () => invoke('scan_folder', { topic, id: folder.id }));
@@ -55,13 +63,17 @@ async function searchFolder(folder) {
 }
 // 고른 조각이 있는 파일만 사본으로 보관한다. 보내도 되는지는 다음 면에서 따로 확인받는다.
 async function keepFound() {
-  const { hits, chosen } = panel, topic = cur;
-  for (const { source, found } of hits) {
-    const picked = found.filter(id => chosen.has(`${source.id}:${id}`));
+  const { hits, chosen } = panel, topic = cur, missed = [];
+  for (const hit of hits) {
+    const { source, found } = hit, picked = found.filter(id => chosen.has(`${source.id}:${id}`));
     if (!picked.length) continue;
     const pieces = source.pieces.map(p => picked.includes(p.id) ? { ...p, picked: true } : p);
-    if (!await keep({ ...source, pieces }) || cur !== topic) return;
+    const kept = await keep({ ...source, pieces });
+    if (cur !== topic) return;
+    if (kept) { hit.source = kept; picked.forEach(id => chosen.delete(`${source.id}:${id}`)); } else missed.push({ name: source.alias, why: sourceError.text });
   }
+  // 보관하지 못한 것은 고른 채로 이 면에 남긴다.
+  if (missed.length) return showMissed(missed);
   toSend();
 }
 function continueDeck(folder) {

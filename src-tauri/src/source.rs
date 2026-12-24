@@ -11,6 +11,7 @@ use crate::evidence::{self, Budget, Passage};
 use crate::guard;
 use crate::past::{hide_secrets, topic_terms};
 use crate::read::{self, Kind, Reading, Who};
+use crate::session::{Part, Sessions, Talk};
 use crate::store::{self, Kept, Permit, CONSENT, PLACES};
 use crate::workspace;
 use serde::{Deserialize, Serialize};
@@ -325,6 +326,30 @@ pub async fn read_chat(fresh: State<'_, Fresh>, bundle: State<'_, Bundle>, head:
     let wanted = serde_json::to_string(&Wanted { path, file: head.file, at: head.at }).map_err(|e| e.to_string())?;
     let chat = Chat { service: Some(head.service), time: head.time };
     add(fresh, origin, head.title, Some(wanted), Some(chat)).await
+}
+
+/// 읽은 세션이거나, 길어서 하나를 골라야 하는 범위들.
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PickedSession {
+    Source(Source),
+    Long { title: String, parts: Vec<Part> },
+}
+
+/// 목록에서 고른 세션 하나만 읽는다. 원본의 자리는 자료에 적지 않으므로 다시 읽지 않는다.
+#[tauri::command]
+pub async fn read_session(
+    fresh: State<'_, Fresh>,
+    sessions: State<'_, Sessions>,
+    id: String,
+    part: Option<usize>,
+) -> Result<PickedSession, String> {
+    let wanted = sessions.wanted(&id, part)?;
+    let Talk { title, service, time, parts, reading } = apart(move || read::read_apart("session", &wanted)).await?;
+    let Some(reading) = reading else { return Ok(PickedSession::Long { title, parts }) };
+    let origin = Origin { format: "session".into(), ..Origin::default() };
+    let chat = Chat { service: Some(service), time: Some(time) };
+    Ok(PickedSession::Source(new_source(&fresh, origin, &title, reading, Some(chat))))
 }
 
 #[tauri::command]

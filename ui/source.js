@@ -8,7 +8,7 @@ const EDIT_MAX = 4000;  // 발췌 하나가 한 번에 보낼 양(ai.rs의 TALK_
 const PIECE_KIND = { text: '', note: '설명', code: '코드', output: '출력' };
 const FORMATS = 'MD, TXT, ipynb, PDF, docx';
 let sources = [];  // 조각은 고른 것만 들어 있다. 나머지는 자료를 열 때 읽는다
-// 지금 보는 면. name: list, paste, detail(발췌 고르기), copy(원본을 복사할지 묻기), pick(여러 자료의 발췌를 이어 고르기), diff(갱신한 것과 견주기), send(보낼 내용 확인). make.js의 make(만들기), draft(편집본). chat.js의 chats(가져온 대화), bundle(묶음의 목록), plan(정리로 보낼 내용), digest(정리), board(보드에 넣은 가져온 글의 확인). folder.js의 folder(등록한 폴더), found(폴더에서 찾은 글)
+// 지금 보는 면. name: list, paste, detail(발췌 고르기), copy(원본을 복사할지 묻기), pick(여러 자료의 발췌를 이어 고르기), diff(갱신한 것과 견주기), send(보낼 내용 확인). make.js의 make(만들기), draft(편집본). chat.js의 chats(가져온 대화), bundle(묶음의 목록), sessions(이 컴퓨터의 세션 목록), parts(긴 세션의 범위), plan(정리로 보낼 내용), digest(정리), board(보드에 넣은 가져온 글의 확인). folder.js의 folder(등록한 폴더), found(폴더에서 찾은 글)
 let panel = { name: 'list' };
 // 자료를 읽거나 저장하는 동안의 안내. 그만두면 번호가 바뀌어 늦게 온 결과를 버린다.
 let working = '', workRun = 0, workStop = null;
@@ -210,7 +210,7 @@ async function openDetail({ id }) {
   if (source) go(detailOf(source));
 }
 // 원본이 있는 자리와, 작업 폴더에 복사해 두었는지.
-const originNote = ({ from, at, copied }) => from === 'paste' ? '붙여 넣은 글' : at + (copied ? ' (원본을 작업 폴더에 복사해 둠)' : '');
+const originNote = ({ from, format, at, copied }) => format === 'session' ? '컴퓨터에 남은 세션 기록에서 읽음' : from === 'paste' ? '붙여 넣은 글' : at + (copied ? ' (원본을 작업 폴더에 복사해 둠)' : '');
 const unitOf = source => source.chat ? '발화' : '발췌';
 const toListOf = source => source.chat ? toChats() : toList();
 async function keep(source, copy = false) {
@@ -339,7 +339,7 @@ function renderSheet() {
   const state = [];
   if (working) {
     const row = make('div', 'row'), cancel = button('btn', '그만두기', () => { stopWork(); renderSheet(); });
-    row.append(make('p', '', working)); if (['list', 'chats', 'bundle', 'paste'].includes(panel.name) || workStop) row.append(cancel);
+    row.append(make('p', '', working)); if (['list', 'chats', 'bundle', 'sessions', 'parts', 'paste'].includes(panel.name) || workStop) row.append(cancel);
     head.append(row);  // 아래로 내려 보던 중에도 보이게 붙어 있는 머리에 둔다
   }
   if (sourceError) {
@@ -360,7 +360,7 @@ function renderUsingSources() {
 }
 // 받을 회사가 바뀌면 확인도 다시 받아야 한다. 고치던 발췌는 다시 그리지 않는다.
 function renderAiInSources() {
-  if (!['detail', 'pick', 'diff', 'paste', 'bundle', 'draft'].includes(panel.name)) renderSheet(); else renderUsingSources();
+  if (!['detail', 'pick', 'diff', 'paste', 'bundle', 'sessions', 'draft'].includes(panel.name)) renderSheet(); else renderUsingSources();
 }
 function sentEl(piece) {
   const el = make('article', 'piece'), title = make('header'), { place, text } = placeAndText(piece), sure = isAllowed(piece);
@@ -388,7 +388,7 @@ function sendPanel() {
 // 자료를 넣는 길. 글을 붙여 넣는 면에도 두어 언제든 옮겨 갈 수 있다.
 function addButtons(chat) {
   const here = panel.name === 'paste', paste = button('btn', chat ? '대화 붙여 넣기' : '글 붙여 넣기', () => go({ name: 'paste', chat })); paste.disabled = here;
-  return [button(here ? 'btn' : 'btn main', '파일 고르기', chat ? pickChat : pickFiles), ...(chat ? [] : [button('btn', '폴더 등록', pickFolder)]), paste];
+  return [button(here ? 'btn' : 'btn main', '파일 고르기', chat ? pickChat : pickFiles), chat ? button('btn', '이전 세션 고르기', () => findSessions('')) : button('btn', '폴더 등록', pickFolder), paste];
 }
 function listPanel() {
   const row = make('div', 'row'), form = make('form', 'row url'), address = make('input', 'find');
@@ -405,7 +405,7 @@ function listPanel() {
   if (pickable().length > 1) many.append(button('btn', '발췌 이어 고르기', () => openPick()), make('p', '', unpickedNote()));
   const places = make('div', 'sources'); places.append(...folders.map(folderEl));
   const left = unconfirmed(), send = make('div', 'row'), chats = make('div', 'row'), count = chatsKept().length;
-  chats.append(button('btn', 'AI 대화 가져오기', toChats), make('p', '', count ? `가져온 대화 ${count}개` : 'ChatGPT나 Claude에서 내려받은 대화를 정리합니다.'));
+  chats.append(button('btn', 'AI 대화 가져오기', toChats), make('p', '', count ? `가져온 대화 ${count}개` : 'ChatGPT나 Claude에서 내려받은 대화와 이전 세션을 정리합니다.'));
   if (inUse().length) send.append(button('btn' + (left ? ' main' : ''), '보낼 내용 확인', () => toSend()), make('p', '', left ? `${conf.ai}로 보내도 되는지 확인하지 않은 발췌가 ${left}개 있습니다.` : `고른 발췌를 모두 확인해 ${conf.ai}의 질문에 활용하고 있습니다.`));
   return [
     make('p', '', `이 주제에서 참고할 ${FORMATS} 파일이나 그런 파일이 든 폴더, 로그인 없이 볼 수 있는 웹페이지를 넣습니다. 파일과 폴더, 붙여 넣는 글은 한 번에 여러 개를 넣을 수 있습니다. 앱이 이 컴퓨터에서 글만 뽑아 사본으로 보관하고, 원본은 읽기만 합니다. 보관만 해서는 AI로 보내지 않고, 「보낼 내용 확인」에서 「질문에 활용하기」를 누른 발췌만 보냅니다.`),

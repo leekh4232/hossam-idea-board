@@ -1,11 +1,13 @@
 'use strict';
-/* 내려받은 AI 대화. 묶음의 제목과 날짜에서 대화를 고르고, 발화마다 말한 쪽과 보낼 내용을 확인해 보관한다.
+/* 내려받은 AI 대화와 이 컴퓨터의 Claude Code, Codex 세션. 목록에서 대화를 고르고, 발화마다 말한 쪽과 보낼 내용을 확인해 보관한다.
    확인한 발화를 AI로 정리하고, 길면 조각으로 나눠 합친다. 갈래와 원문 위치의 규칙은 src-tauri/src/digest.rs에 있다.
    자료 화면(source.js)과 같은 자리에 그리고 같은 사본을 쓰되, 질문과 만들기에는 넣지 않는다. */
 const CHAT_LIMIT = '발췌 12개, 8,000자';  // src-tauri/src/ai.rs의 TALK_MATERIAL
 const PASTE_CHAT = 'chat';  // 실패했을 때 대화를 붙여 넣는 길을 보이라는 표시
 let digests = new Map();  // 대화의 번호 -> 정리. 형식은 src-tauri/src/digest.rs의 Digest다
 let bundle = null;  // 목록을 보고 있는 묶음 { name, listing }. 앱도 이 묶음의 경로만 기억한다
+// 이 컴퓨터의 세션 목록. list가 null이면 찾는 중이거나 도중에 그만둔 것이다. 형식은 src-tauri/src/session.rs의 Page다
+let sessions = { words: '', list: null, next: null, files: 0 };
 const chatsKept = () => sources.filter(s => s.chat);
 const toChats = () => go({ name: 'chats' });
 const fullDate = millis => new Date(millis).toLocaleDateString('ko', { year: 'numeric', month: 'long', day: 'numeric' });
@@ -22,6 +24,24 @@ async function pickChat() {
 async function readChat(head) {
   const source = await work(`「${head.title}」을 읽는 중`, PASTE_CHAT, () => invoke('read_chat', { head }));
   if (source) openRead(source);
+}
+
+const toSessions = () => go({ name: 'sessions' });
+// 기록이 몇 GB일 수 있어 한 번에 조금씩 읽는다. from이 0이면 처음부터 다시 찾는다.
+async function findSessions(words, from = 0) {
+  if (!from) { sessions = { words, list: null, next: null, files: 0 }; toSessions(); }
+  const search = nextCall(), into = sessions;
+  const page = await work('이 컴퓨터의 세션을 찾는 중', PASTE_CHAT, () => invoke('list_sessions', { search, words, from }), () => invoke('stop_sessions', { search: nextCall() }));
+  if (!page) return;
+  Object.assign(into, { list: [...(into.list || []), ...page.sessions], next: page.next, files: page.files });
+  renderSheet();
+}
+// 한 번에 읽을 수 있는 양을 넘으면 자르지 않고 범위를 고르게 한다. part는 고른 범위의 차례다.
+async function readSession(id, part = null) {
+  const picked = await work('세션을 읽는 중', PASTE_CHAT, () => invoke('read_session', { id, part }));
+  if (!picked) return;
+  if (picked.source) return openRead(picked.source);
+  go({ name: 'parts', id, ...picked.long });
 }
 
 /* ---------- 정리, 나누기, 재개 ---------- */
@@ -265,9 +285,43 @@ function chatsPanel() {
   if (bundle) row.append(button('btn', `「${bundle.name}」의 목록 보기`, () => go({ name: 'bundle' })));
   list.append(...kept.map(sourceEl));
   return [
-    make('p', '', 'ChatGPT나 Claude에서 내보낸 묶음(ZIP이나 그 안의 대화 JSON), 대화를 적은 MD와 TXT 파일을 읽습니다. 묶음은 이 컴퓨터 안에서만 읽고 고른 대화만 사본으로 보관합니다. 묶음에서 대화가 아닌 파일은 열지 않습니다.'),
+    make('p', '', 'ChatGPT나 Claude에서 내보낸 묶음(ZIP이나 그 안의 대화 JSON), 대화를 적은 MD와 TXT 파일, 이 컴퓨터에 남은 Claude Code와 Codex의 세션을 읽습니다. 묶음과 세션은 이 컴퓨터 안에서만 읽고 고른 대화만 사본으로 보관합니다. 묶음에서 대화가 아닌 파일은 열지 않습니다.'),
     make('p', '', '가져온 대화는 일반 자료와 달리 대화하기와 만들기에 저절로 쓰이지 않습니다.'),
     row, kept.length ? list : make('p', '', '아직 가져온 대화가 없습니다.'),
+  ];
+}
+function pickRow(title, info, run) {
+  const el = button('pick', '', run), body = make('span');
+  body.append(title, make('small', '', info)); el.append(body);
+  return el;
+}
+function sessionsPanel() {
+  const { words, list: found, next, files } = sessions, form = make('form', 'row url'), find = make('input', 'find'), list = make('div', 'picks'), row = make('div', 'row');
+  Object.assign(find, { value: words, placeholder: '제목과 나눈 말에서 찾기', autocomplete: 'off', spellcheck: false }); find.setAttribute('aria-label', find.placeholder);
+  form.append(find, make('button', 'btn', '찾기')); form.onsubmit = e => { e.preventDefault(); findSessions(find.value.trim()); };
+  row.append(button('btn', '가져온 대화 목록으로', toChats), button('btn', '대화 붙여 넣기', () => go({ name: 'paste', chat: true })));
+  if (found) list.append(...found.map(s => pickRow(s.title, [chatInfo(s), s.folder, s.forked && '다른 세션에서 갈라짐'].filter(Boolean).join(', '), () => readSession(s.id))));
+  if (next !== null) list.append(button('btn', '더 찾아보기', () => findSessions(words, next)));
+  const none = !found ? !working && '목록을 다 만들지 않았습니다. 「찾기」를 누르면 다시 찾습니다.'
+    : found.length || next !== null ? ''
+    : words ? '찾는 말이 모두 든 세션이 없습니다.'
+    : files ? '기록 파일은 있지만 사람과 나눈 대화를 찾지 못했습니다. 자동으로 실행한 기록뿐이거나 기록의 형식이 바뀌었을 수 있습니다. 필요한 대화를 복사해 붙여 넣어 주세요.'
+    : '이 컴퓨터에서 Claude Code나 Codex의 기록을 찾지 못했습니다. 아직 쓰지 않았거나 기록이 지워졌을 수 있습니다. 필요한 대화를 복사해 붙여 넣어 주세요.';
+  return [
+    make('p', '', '이 컴퓨터에 남은 Claude Code와 Codex의 세션을 최근 것부터 보입니다. 하나를 고르면 그 세션만 읽습니다. 기록은 읽기만 하고, 보낼 내용을 확인하기 전에는 AI로 보내지 않습니다.'),
+    make('p', '', '지워진 기록과 다른 컴퓨터의 기록은 불러올 수 없습니다. Claude Code는 기본으로 30일이 지난 기록을 지웁니다.'),
+    row, form, ...(none ? [make('p', '', none)] : []), list,
+  ];
+}
+function partsPanel() {
+  const { id, title, parts } = panel, list = make('div', 'picks'), row = make('div', 'row');
+  const days = ({ from, to }) => [...new Set([from, to].filter(Boolean).map(fullDate))].join(' ~ ');
+  list.append(...parts.map((p, n) => pickRow(`발화 ${p.first.toLocaleString()} ~ ${p.last.toLocaleString()}`, [days(p), p.opening].filter(Boolean).join(', '), () => readSession(id, n))));
+  row.append(button('btn', '세션 목록으로', toSessions));
+  return [
+    make('p', '', `「${title}」은 발화가 ${parts[parts.length - 1].last.toLocaleString()}개라 한 번에 읽을 수 있는 양을 넘습니다. 읽을 범위를 하나 골라 주세요. 다른 범위도 따로 가져올 수 있습니다.`),
+    make('p', '', '다음 화면에서 발화를 더 뺄 수 있고, 정리하기 전에 AI를 몇 번 부르는지 보입니다.'),
+    row, list,
   ];
 }
 function bundlePanel() {
@@ -276,10 +330,7 @@ function bundlePanel() {
   let limit = PIECES_SHOWN;
   const fill = () => {
     const words = find.value.trim().toLowerCase(), found = chats.filter(c => c.title.toLowerCase().includes(words));
-    list.replaceChildren(...found.slice(0, limit).map(head => {
-      const el = button('pick', '', () => readChat(head)), body = make('span');
-      body.append(head.title, make('small', '', chatInfo(head))); el.append(body); return el;
-    }));
+    list.replaceChildren(...found.slice(0, limit).map(head => pickRow(head.title, chatInfo(head), () => readChat(head))));
     if (!found.length) list.append(make('p', '', '제목에 찾는 말이 든 대화가 없습니다.'));
     if (found.length > limit) list.append(button('btn', `${found.length - limit}개 더 있습니다. 더 보기`, () => { limit += PIECES_SHOWN; fill(); }));
   };
@@ -300,4 +351,4 @@ function speakerSelect(piece) {
   el.onchange = () => { piece.who = el.value; touch(); };
   return el;
 }
-Object.assign(PANELS, { chats: ['AI 대화 가져오기', chatsPanel], bundle: ['대화 고르기', bundlePanel], plan: ['정리로 보낼 내용', planPanel], digest: ['대화 정리', digestPanel], board: ['가져온 글 확인', boardPanel] });
+Object.assign(PANELS, { chats: ['AI 대화 가져오기', chatsPanel], bundle: ['대화 고르기', bundlePanel], sessions: ['이전 세션 고르기', sessionsPanel], parts: ['읽을 범위 고르기', partsPanel], plan: ['정리로 보낼 내용', planPanel], digest: ['대화 정리', digestPanel], board: ['가져온 글 확인', boardPanel] });

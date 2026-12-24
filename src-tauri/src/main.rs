@@ -16,6 +16,7 @@ mod moving;
 mod past;
 mod read;
 mod readable;
+mod session;
 mod setup;
 mod slidev;
 mod source;
@@ -47,6 +48,7 @@ fn main() {
         .manage(export::Picked::default())
         .manage(source::Fresh::default())
         .manage(source::Bundle::default())
+        .manage(session::Sessions::default())
         .manage(feedback::Feedback::default())
         .manage(deck::Planned::default())
         .manage(workspace::Chosen::default())
@@ -86,6 +88,8 @@ fn main() {
             ai::stop_ai,
             past::find_past,
             past::stop_past,
+            session::list_sessions,
+            session::stop_sessions,
             memory::load_memory,
             memory::save_memory,
             memory::remember,
@@ -118,6 +122,7 @@ fn main() {
             source::pick_source,
             source::pick_chat,
             source::read_chat,
+            source::read_session,
             source::paste_chat,
             source::fetch_source,
             source::paste_source,

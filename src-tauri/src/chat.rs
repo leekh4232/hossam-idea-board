@@ -35,6 +35,9 @@ pub enum Service {
     #[serde(rename = "ChatGPT")]
     ChatGpt,
     Claude,
+    #[serde(rename = "Claude Code")]
+    ClaudeCode,
+    Codex,
 }
 
 /// 목록에 보일 대화 하나. file과 at은 묶음 안의 자리다.
@@ -164,7 +167,7 @@ fn open_each(path: &str, mut work: impl FnMut(&str, &mut dyn Read) -> serde_json
 }
 
 /// ChatGPT는 초, Claude는 세계 표준시의 ISO 글로 적는다. 다른 모양이면 날짜를 모르는 것으로 둔다.
-fn millis(value: &Value) -> Option<u64> {
+pub fn millis(value: &Value) -> Option<u64> {
     static ISO: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.\d+)?(?:Z|\+00:00)$").unwrap()
     });
@@ -279,9 +282,9 @@ fn spoken(lines: Vec<(Who, Said)>) -> Result<Reading, String> {
     let other: usize = lines.iter().map(|(_, said)| said.other).sum();
     let (mut pieces, mut number) = (Vec::new(), 1);
     for (who, said) in lines {
-        let before = pieces.len();
-        read::block(Kind::Text, &format!("발화 {number}"), &said.text.join("\n"), &mut pieces);
-        number += named(&mut pieces[before..], who);
+        let spoken = utterance(number, who, &said.text.join("\n"));
+        number += usize::from(!spoken.is_empty());
+        pieces.extend(spoken);
     }
     if pieces.is_empty() {
         return Err(UNKNOWN.into());
@@ -291,6 +294,14 @@ fn spoken(lines: Vec<(Who, Said)>) -> Result<Reading, String> {
         notes.push(format!("그림, 첨부, AI의 작업 과정처럼 글이 아닌 것 {other}개는 넣지 않았습니다."));
     }
     Ok(Reading { pieces, notes })
+}
+
+/// 발화 하나를 조각으로 나눈다. 글이 없으면 비어 있다.
+pub fn utterance(number: usize, who: Who, text: &str) -> Vec<Piece> {
+    let mut pieces = Vec::new();
+    read::block(Kind::Text, &format!("발화 {number}"), text, &mut pieces);
+    named(&mut pieces, who);
+    pieces
 }
 
 /// 발화 하나에서 나온 조각에 발화자를 적는다. 조각이 있으면 1, 빈 발화이면 0이다.

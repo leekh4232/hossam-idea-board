@@ -6,6 +6,7 @@
 use crate::ai::tidy;
 use crate::chat::{self, Wanted};
 use crate::past::{hide_secrets, PRIVATE_KEY};
+use crate::session;
 use encoding_rs::{Encoding, EUC_KR, UTF_8};
 use pdf_oxide::PdfDocument;
 use quick_xml::events::{BytesStart, Event};
@@ -40,8 +41,8 @@ const MAX_TIME: Duration = Duration::from_secs(20);
 const MAX_FETCH_TIME: Duration = Duration::from_secs(15);
 const MAX_PDF_PAGES: usize = 500;
 const MAX_REDIRECTS: usize = 5;
-const MAX_CHARS: usize = 1_000_000;
-const MAX_PIECES: usize = 3000;
+pub const MAX_CHARS: usize = 1_000_000;
+pub const MAX_PIECES: usize = 3000;
 /// 이보다 긴 절, 쪽, 셀은 줄이나 띄어쓰기에서 나눈다.
 const PIECE_CHARS: usize = 2000;
 
@@ -94,7 +95,7 @@ pub struct Reading {
 /* ---------- 따로 띄운 프로세스 ---------- */
 
 /// format이 whole이면 나누거나 가리지 않은 글 전체를 준다.
-/// input은 format이 url이면 주소, chats이면 묶음의 경로, chat이면 Wanted이고, 아니면 파일의 내용이다.
+/// input은 format이 url이면 주소, chats이면 묶음의 경로, chat이면 Wanted, session이면 session.rs의 Wanted이고, 아니면 파일의 내용이다.
 pub fn read_apart<T: DeserializeOwned>(format: &str, input: &[u8]) -> Result<T, String> {
     let failed = |e: std::io::Error| format!("자료를 읽는 프로그램을 띄우지 못했습니다. {e}");
     let mut child = Command::new(env::current_exe().map_err(failed)?)
@@ -134,6 +135,7 @@ pub fn run_if_apart() {
         std::io::stdin().read_to_end(&mut input).map_err(|e| e.to_string())?;
         let done = match format.as_str() {
             "chats" => serde_json::to_value(chat::list(std::str::from_utf8(&input).map_err(|_| BROKEN)?)?),
+            "session" => serde_json::to_value(session::read_talk(&input)?),
             "whole" => serde_json::to_value(decode(&input, None).map(|text| visible(&text))?),
             _ => serde_json::to_value(read(&format, &input).and_then(finish)?),
         };
@@ -202,13 +204,12 @@ fn read(format: &str, input: &[u8]) -> Result<Reading, String> {
 }
 
 /// 한도를 확인하고, 비밀번호처럼 보이는 값을 가린다.
-fn finish(mut reading: Reading) -> Result<Reading, String> {
+pub fn finish(mut reading: Reading) -> Result<Reading, String> {
     let pieces = &mut reading.pieces;
     if pieces.is_empty() {
         return Err("자료에서 글을 찾지 못했습니다.".into());
     }
-    let chars: usize = pieces.iter().map(|piece| piece.text.chars().count()).sum();
-    if pieces.len() > MAX_PIECES || chars > MAX_CHARS {
+    if pieces.len() > MAX_PIECES || chars_in(pieces) > MAX_CHARS {
         return Err(TOO_LARGE.into());
     }
     let (mut before, mut same) = (String::new(), 1);
@@ -224,6 +225,10 @@ fn finish(mut reading: Reading) -> Result<Reading, String> {
         }
     }
     Ok(reading)
+}
+
+pub fn chars_in(pieces: &[Piece]) -> usize {
+    pieces.iter().map(|piece| piece.text.chars().count()).sum()
 }
 
 /// 보이지 않으면서 뜻이나 순서를 바꾸는 글자를 뺀다. 화면에 보인 글과 보내는 글이 같아야 한다.

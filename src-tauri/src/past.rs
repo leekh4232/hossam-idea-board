@@ -4,8 +4,9 @@
 //! 형식은 두 회사가 바꿀 수 있으므로, 아는 모양의 줄만 쓰고 나머지는 말없이 건너뛴다.
 
 use crate::ai;
+use crate::chat;
 use regex::{bytes, Captures, Regex};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader};
@@ -50,7 +51,7 @@ pub async fn find_past(
 ) -> Result<Option<Vec<Found>>, String> {
     let home = app.path().home_dir().map_err(|e| e.to_string())?;
     LATEST.fetch_max(search, Ordering::SeqCst);
-    tauri::async_runtime::spawn_blocking(move || find(&home, Search(search), &topic, &words))
+    tauri::async_runtime::spawn_blocking(move || find(&home, Search { run: search, latest: &LATEST }, &topic, &words))
         .await
         .map_err(|e| e.to_string())
 }
@@ -61,20 +62,24 @@ pub fn stop_past(search: u64) {
     LATEST.fetch_max(search, Ordering::SeqCst);
 }
 
+/// latest가 run이 아니게 되면 스스로 멈춘다.
 #[derive(Clone, Copy)]
-struct Search(u64);
+pub struct Search {
+    pub run: u64,
+    pub latest: &'static AtomicU64,
+}
 
 impl Search {
     fn stopped(self) -> bool {
-        LATEST.load(Ordering::Relaxed) != self.0
+        self.latest.load(Ordering::Relaxed) != self.run
     }
 }
 
 /// 낱말마다 한 자리씩 쓴 표시. best는 말 한 마디에서 가장 많이 나온 것, all은 기록 전체에서 나온 것이다.
 #[derive(Default)]
-struct Hit {
+pub struct Hit {
     best: u32,
-    all: u32,
+    pub all: u32,
 }
 
 fn find(home: &Path, search: Search, topic: &str, words: &str) -> Option<Vec<Found>> {
@@ -84,7 +89,7 @@ fn find(home: &Path, search: Search, topic: &str, words: &str) -> Option<Vec<Fou
         return Some(Vec::new());
     }
     let records = record_files(home);
-    let hits = scan(&records, &terms, search)?;
+    let hits = each_record(&records, search, |record| hit(record, &terms, search))?;
 
     let weights: Vec<f64> = (0..terms.len())
         .map(|n| match hits.iter().filter(|(_, hit)| hit.all & (1 << n) != 0).count() {
@@ -123,11 +128,16 @@ fn find(home: &Path, search: Search, topic: &str, words: &str) -> Option<Vec<Fou
 }
 
 /// 화면과 다른 일이 느려지지 않도록 코어의 절반까지만, 많아도 넷만 쓴다.
-fn scan(records: &[Record], terms: &[String], search: Search) -> Option<Vec<(usize, Hit)>> {
+/// 결과에는 기록의 차례를 함께 적는다. 차례대로 나오지는 않는다. 도중에 멈췄으면 None이다.
+pub fn each_record<T: Send>(
+    records: &[Record],
+    search: Search,
+    read: impl Fn(&Record) -> Option<T> + Sync,
+) -> Option<Vec<(usize, T)>> {
     let threads = thread::available_parallelism().map_or(1, |n| n.get() / 2).clamp(1, 4);
     let next = AtomicUsize::new(0);
     let work = || {
-        let mut hits = Vec::new();
+        let mut done = Vec::new();
         while let Some((n, record)) = {
             let n = next.fetch_add(1, Ordering::Relaxed);
             records.get(n).map(|record| (n, record))
@@ -135,24 +145,24 @@ fn scan(records: &[Record], terms: &[String], search: Search) -> Option<Vec<(usi
             if search.stopped() {
                 break;
             }
-            hits.extend(hit(record, terms, search).map(|hit| (n, hit)));
+            done.extend(read(record).map(|result| (n, result)));
         }
-        hits
+        done
     };
-    let hits = thread::scope(|scope| {
+    let done = thread::scope(|scope| {
         let workers: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
         workers.into_iter().flat_map(|worker| worker.join().unwrap_or_default()).collect()
     });
-    (!search.stopped()).then_some(hits)
+    (!search.stopped()).then_some(done)
 }
 
-fn hit(record: &Record, terms: &[String], search: Search) -> Option<Hit> {
+pub fn hit(record: &Record, terms: &[String], search: Search) -> Option<Hit> {
     let mut hit = Hit::default();
     let every = (1u32 << terms.len()) - 1;
     let usable = read_session(record, search, |event| {
         let text = match &event {
-            Event::Place(_) => return ControlFlow::Continue(()),
             Event::Title(text) | Event::Name(text) | Event::Human(text) | Event::Ai(text) => text,
+            _ => return ControlFlow::Continue(()),
         };
         let mask = matches(text, terms);
         hit.all |= mask;
@@ -200,6 +210,7 @@ fn excerpt(record: &Record, terms: &[String], weights: &[f64], search: Search) -
             }
             Event::Human(text) => ("나", text),
             Event::Ai(text) => ("AI", text),
+            _ => return ControlFlow::Continue(()),
         };
         // 줄을 나누거나 자르기 전에 가려야 값의 일부가 남지 않는다.
         for sentence in sentences(&hide_secrets(&text)) {
@@ -257,7 +268,7 @@ fn sentences(text: &str) -> Vec<String> {
 
 /* ---------- 찾는 말 ---------- */
 
-fn word_terms(words: &str) -> Vec<String> {
+pub fn word_terms(words: &str) -> Vec<String> {
     let mut terms: Vec<String> = words.split_whitespace().map(str::to_lowercase).collect();
     terms.sort();
     terms.dedup();
@@ -294,8 +305,8 @@ pub fn topic_terms(topic: &str) -> Vec<String> {
 
 /* ---------- 기록 파일 ---------- */
 
-#[derive(Clone, Copy, PartialEq)]
-enum Source {
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Source {
     Claude,
     Codex,
 }
@@ -309,14 +320,15 @@ impl Source {
     }
 }
 
-struct Record {
-    source: Source,
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Record {
+    pub source: Source,
     path: PathBuf,
-    modified: SystemTime,
+    pub modified: SystemTime,
 }
 
 impl Record {
-    fn id(&self) -> String {
+    pub fn id(&self) -> String {
         let name = self.path.file_name().unwrap_or_default().to_string_lossy();
         // Codex는 일주일 넘게 쓰지 않은 기록을 압축한다. 압축되어도 같은 작업이다.
         name.trim_end_matches(".zst").trim_end_matches(".jsonl").to_string()
@@ -325,7 +337,7 @@ impl Record {
 
 /// Claude Code는 projects/<폴더>/<작업>.jsonl, Codex는 sessions/<년>/<월>/<일>/<작업>.jsonl[.zst]에 남긴다.
 /// 더 깊은 곳에는 하위 에이전트의 기록과 도구 출력이 있어 보지 않는다.
-fn record_files(home: &Path) -> Vec<Record> {
+pub fn record_files(home: &Path) -> Vec<Record> {
     let mut records = Vec::new();
     list_records(&home.join(".claude").join("projects"), Source::Claude, 1, &mut records);
     list_records(&home.join(".codex").join("sessions"), Source::Codex, 3, &mut records);
@@ -410,7 +422,19 @@ fn each_line(
 
 /* ---------- 기록에서 사람과 AI의 말만 고르기 ---------- */
 
-enum Event {
+pub enum Event {
+    /// 작업한 폴더.
+    Folder(String),
+    /// 뒤에 오는 말의 시각.
+    At(u64),
+    /// 뒤에 오는 사람의 말이 이어지는 앞의 줄. 같은 줄에 둘이 이어지면 거기서 갈라진 것이다.
+    After(String),
+    /// 앞의 말을 되돌린 곳.
+    Rewound,
+    /// 다른 세션에서 갈라져 나왔다.
+    Forked,
+    /// 앞부분이 이 파일에 없고 다른 기록에 있다.
+    Continued,
     Place(Option<&'static str>),
     /// AI가 지은 제목.
     Title(String),
@@ -424,7 +448,7 @@ enum Event {
 struct Automatic;
 
 /// 쓸 수 있는 기록을 읽었으면 true다.
-fn read_session(
+pub fn read_session(
     record: &Record,
     search: Search,
     mut run: impl FnMut(Event) -> ControlFlow<()>,
@@ -461,7 +485,7 @@ static CLAUDE_LINE: LazyLock<bytes::Regex> = LazyLock::new(|| {
 });
 static CODEX_LINE: LazyLock<bytes::Regex> = LazyLock::new(|| {
     bytes::Regex::new(
-        r#""type":"(?:session_meta|UserMessage|AgentMessage|user_message|agent_message)""#,
+        r#""type":"(?:session_meta|UserMessage|AgentMessage|user_message|agent_message|thread_rolled_back)""#,
     )
     .unwrap()
 });
@@ -494,7 +518,9 @@ fn claude_events(line: &Value) -> Result<Vec<Event>, Automatic> {
     }
     let said = said(&message["content"]);
     let event = if kind == "user" { human(said)?.map(Event::Human) } else { Some(Event::Ai(said)) };
-    Ok([Event::Place(place)].into_iter().chain(event).collect())
+    let after = text("parentUuid").filter(|_| matches!(event, Some(Event::Human(_)))).map(Event::After);
+    let about = [text("cwd").map(Event::Folder), at(line), after];
+    Ok([Event::Place(place)].into_iter().chain(about.into_iter().flatten()).chain(event).collect())
 }
 
 fn codex_events(line: &Value) -> Result<Vec<Event>, Automatic> {
@@ -512,7 +538,12 @@ fn codex_events(line: &Value) -> Result<Vec<Event>, Automatic> {
             Some("codex_vscode") => Some("VS Code"),
             _ => None,
         };
-        return Ok(vec![Event::Place(place)]);
+        let about = [
+            payload["cwd"].as_str().map(|folder| Event::Folder(folder.into())),
+            payload["forked_from_id"].is_string().then_some(Event::Forked),
+            payload["history_base"].is_object().then_some(Event::Continued),
+        ];
+        return Ok([Event::Place(place)].into_iter().chain(about.into_iter().flatten()).collect());
     }
     let item = &payload["item"];
     let event = match (payload["type"].as_str(), item["type"].as_str()) {
@@ -523,9 +554,14 @@ fn codex_events(line: &Value) -> Result<Vec<Event>, Automatic> {
         // 예전 기록의 모양.
         (Some("user_message"), _) => human(said(&payload["message"]))?.map(Event::Human),
         (Some("agent_message"), _) => Some(Event::Ai(said(&payload["message"]))),
+        (Some("thread_rolled_back"), _) => Some(Event::Rewound),
         _ => None,
     };
-    Ok(event.into_iter().collect())
+    Ok(at(line).filter(|_| event.is_some()).into_iter().chain(event).collect())
+}
+
+fn at(line: &Value) -> Option<Event> {
+    chat::millis(&line["timestamp"]).map(Event::At)
 }
 
 /// 내용은 글 하나이거나 조각의 목록이다. 생각, 도구 호출, 그림 조각에는 이 모양의 글이 없다.

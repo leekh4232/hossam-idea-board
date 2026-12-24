@@ -70,7 +70,7 @@ async function keepFound() {
     const pieces = source.pieces.map(p => picked.includes(p.id) ? { ...p, picked: true } : p);
     const kept = await keep({ ...source, pieces });
     if (cur !== topic) return;
-    if (kept) { hit.source = kept; picked.forEach(id => chosen.delete(`${source.id}:${id}`)); } else missed.push({ name: source.alias, why: sourceError.text });
+    if (kept) { hit.source = { ...source, pieces }; picked.forEach(id => chosen.delete(`${source.id}:${id}`)); } else missed.push({ name: source.alias, why: sourceError.text });
   }
   // 보관하지 못한 것은 고른 채로 이 면에 남긴다.
   if (missed.length) return showMissed(missed);

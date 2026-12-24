@@ -135,7 +135,7 @@ fn copy(app: &AppHandle, id: &str, new: &str, mut old: Topic) -> Result<(), Stri
 #[tauri::command(async)]
 pub fn save_as_old(app: AppHandle, id: String) -> Result<(), String> {
     let new = workspace::new_id();
-    for mut source in source::list_sources(app.clone(), id.clone())?.items {
+    for mut source in source::all_sources(&app, &id)?.items {
         source.blocked = None;
         store::save(&old_dir(&app, SOURCES, &new)?.join(format!("{}.json", source.id)), &source)?;
     }

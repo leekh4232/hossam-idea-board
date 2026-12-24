@@ -109,6 +109,8 @@ fn main() {
             source::paste_source,
             source::reread_source,
             source::list_sources,
+            source::load_source,
+            source::use_source,
             source::save_source,
             source::delete_source,
             source::hide_in,

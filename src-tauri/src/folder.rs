@@ -370,7 +370,7 @@ pub fn search_folder(app: AppHandle, topic: String, id: String, about: String) -
     let folder = load(&app, &topic, &id)?;
     let mut units: Vec<Unit> = Vec::new();
     let mut kept: Vec<String> = Vec::new();
-    for source in source::list_sources(app.clone(), topic)?.items {
+    for source in source::all_sources(&app, &topic)?.items {
         // 파일로 골랐거나 다른 등록 폴더에서 보관한 사본도 같은 파일이면 다시 읽지 않는다.
         let listed = folder.files.iter().find(|file| source.chat.is_none() && place(&folder.root, &file.path) == Path::new(&source.origin.at));
         let inside = source.origin.folder.as_ref().filter(|inside| inside.root == folder.root);

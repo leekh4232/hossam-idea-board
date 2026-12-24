@@ -7,7 +7,7 @@ const PIECES_SHOWN = 100;
 const EDIT_MAX = 4000;  // 발췌 하나가 한 번에 보낼 양(ai.rs의 TALK_MATERIAL)을 넘지 않게 한다
 const PIECE_KIND = { text: '', note: '설명', code: '코드', output: '출력' };
 const FORMATS = 'MD, TXT, ipynb, PDF, docx';
-let sources = [];
+let sources = [];  // 조각은 고른 것만 들어 있다. 나머지는 자료를 열 때 읽는다
 // 지금 보는 면. name: list, paste, detail(발췌 고르기), diff(갱신한 것과 견주기), send(보낼 내용 확인). make.js의 make(만들기), draft(편집본). chat.js의 chats(가져온 대화), bundle(묶음의 목록), plan(정리로 보낼 내용), digest(정리), board(보드에 넣은 가져온 글의 확인). folder.js의 folder(등록한 폴더), found(폴더에서 찾은 글)
 let panel = { name: 'list' };
 // 자료를 읽거나 저장하는 동안의 안내. 그만두면 번호가 바뀌어 늦게 온 결과를 버린다.
@@ -155,7 +155,11 @@ function addPastes(entries) {
   }, id => dropPaste(entries, from.get(id)));
 }
 const detailOf = (source, more) => ({ name: 'detail', heading: source.chat && '발화 고르기', source, dirty: false, find: '', only: false, limit: PIECES_SHOWN, ...more });
-const openDetail = source => go(detailOf(structuredClone(source)));
+const loadSource = id => invoke('load_source', { topic: cur, id });
+async function openDetail({ id }) {
+  const source = await work('자료를 여는 중', false, () => loadSource(id));
+  if (source) go(detailOf(source));
+}
 const unitOf = source => source.chat ? '발화' : '발췌';
 const toListOf = source => source.chat ? toChats() : toList();
 async function keep(source) {
@@ -186,7 +190,8 @@ async function confirmPieces() {
   else if (kept) { toList(); say(`발췌 ${pickedOf(kept).length}개를 보관했습니다` + (unconfirmed() ? '. 질문에 쓰려면 「보낼 내용 확인」을 눌러 주세요' : ''), 6000); }
 }
 async function toggleUsing(source) {
-  const kept = await keep({ ...source, using: !source.using });
+  const topic = cur, kept = await work('바꾸는 중', false, () => invoke('use_source', { topic, id: source.id, using: !source.using }));
+  if (kept) { putSource(kept); renderSheet(); }
   if (kept && kept.chat) say(kept.using ? '이 대화를 다시 쓸 수 있습니다. 보내기 전에 다시 확인받습니다' : '이제 이 대화를 보내지 않습니다. 사본은 남습니다');
   else if (kept) say(kept.using ? '이 자료를 다시 참조합니다. 질문에 쓰려면 「보낼 내용 확인」을 다시 눌러 주세요' : '다음 질문부터 이 자료의 발췌를 보내지 않습니다. 이 자료를 근거로 한 앞의 질문도 문장을 빼고 보냅니다. 직접 적은 답과 보드는 그대로입니다', 8000);
 }
@@ -216,10 +221,11 @@ async function useSources(ai, seen) {
   if (!talkOn()) setWay('talk');
   callTalk(); ans.focus();
 }
-async function refresh(source) {
+async function refresh({ id }) {
   const topic = cur, before = '보관한 사본은 그대로입니다.';
-  const reading = await work('원본을 다시 읽는 중', false, () => invoke('reread_source', { topic, id: source.id }).catch(e => { throw `${e} ${before}`; }));
-  if (!reading) return;
+  const read = await work('원본을 다시 읽는 중', false, () => Promise.all([loadSource(id), invoke('reread_source', { topic, id })]).catch(e => { throw `${e} ${before}`; }));
+  if (!read) return;
+  const [source, reading] = read;
   const changes = compare(source.pieces, reading.pieces);
   if (changes.every(c => c.type === 'same')) return say('원본에서 바뀐 곳이 없습니다');
   go({ name: 'diff', source, notes: reading.notes, changes, accepted: new Set() });
@@ -263,7 +269,7 @@ async function acceptChanges() {
     return { ...c.old, ...c.now, edit: null };
   }).filter(Boolean);
   const kept = await keep({ ...source, notes, pieces, read_at: Date.now() });
-  if (kept) { openDetail(kept); say('받아들인 것만 바꿨습니다. 새로 생긴 조각은 직접 골라야 쓰입니다', 6000); }
+  if (kept) { await openDetail(kept); say('받아들인 것만 바꿨습니다. 새로 생긴 조각은 직접 골라야 쓰입니다', 6000); }
 }
 
 /* ---------- 그리기 ---------- */
@@ -354,7 +360,7 @@ function listPanel() {
 }
 function sourceEl(source) {
   const el = make('article', 'source'), row = make('div', 'row'), { from, at } = source.origin, picked = pickedOf(source).length;
-  const unit = unitOf(source), parts = [`고른 ${unit} ${picked}개 / 전체 ${source.pieces.length}개`, `${conf.ai}로 보내도 된다고 확인한 ${unit} ${pickedOf(source).filter(isAllowed).length}개`, `${dayTime(source.read_at)}에 읽음`];
+  const unit = unitOf(source), parts = [`고른 ${unit} ${picked}개 / 전체 ${source.total}개`, `${conf.ai}로 보내도 된다고 확인한 ${unit} ${pickedOf(source).filter(isAllowed).length}개`, `${dayTime(source.read_at)}에 읽음`];
   if (source.chat) parts.unshift(chatInfo(source.chat), digestState(source.id));
   if (!source.using) parts.unshift('참조 중단됨');
   el.append(make('h3', '', source.alias), make('small', '', parts.join(', ')), make('small', '', from === 'paste' ? '붙여 넣은 글' : at));

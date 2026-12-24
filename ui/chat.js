@@ -202,7 +202,7 @@ function planPanel() {
   ];
 }
 function digestPanel() {
-  const { digest: d } = panel, source = chatOf(d), left = leftSteps(d), row = make('div', 'row'), state = [], unsent = source.pieces.length - pickedOf(source).length;
+  const { digest: d } = panel, source = chatOf(d), left = leftSteps(d), row = make('div', 'row'), state = [], unsent = source.total - pickedOf(source).length;
   row.append(button('btn', '가져온 대화 목록으로', toChats), button('btn', '발화 고르기', () => openDetail(source)));
   const parts = left.filter(isPart), merges = left.length - parts.length, current = isCurrent(d);
   if (left.length) {

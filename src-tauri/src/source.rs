@@ -141,9 +141,22 @@ pub struct Source {
     /// 원본이 읽지 않기로 한 자리에 있어 보내지 않는 까닭. 보관하지 않고 화면에 줄 때마다 새로 본다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked: Option<String>,
+    /// 조각의 전체 개수. 파일에 적힌 값은 믿지 않고 읽을 때마다 센다.
+    #[serde(default, skip_deserializing)]
+    total: usize,
+    /// 고르지 않은 조각을 빼고 준 것이면 true다. 이대로 저장하면 나머지가 사라지므로 받지 않는다.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    partial: bool,
 }
 
 impl Source {
+    /// 화면의 목록에는 고른 조각만 준다. 나머지는 자료를 열 때 읽는다.
+    fn brief(mut self) -> Self {
+        self.pieces.retain(|piece| piece.picked);
+        self.partial = true;
+        self
+    }
+
     /// 보내도 된다는 확인을 견줄 때 보는 것. 하나라도 바뀌면 다시 확인받는다.
     fn seal(&self, piece: &Excerpt) -> Vec<String> {
         let (place, text, who) = piece.shown();
@@ -244,7 +257,7 @@ struct Have {
 }
 
 fn kept_files(app: AppHandle, topic: String) -> Result<Have, String> {
-    let sources = list_sources(app, topic)?.items.into_iter();
+    let sources = all_sources(&app, &topic)?.items.into_iter();
     let origins: Vec<Origin> = sources.filter(|source| source.chat.is_none() && matches!(source.origin.from, From::File)).map(|source| source.origin).collect();
     Ok(Have {
         hashes: origins.iter().filter_map(|origin| origin.hash.clone()).collect(),
@@ -347,14 +360,37 @@ pub async fn reread_source(app: AppHandle, topic: String, id: String) -> Result<
 
 #[tauri::command(async)]
 pub fn list_sources(app: AppHandle, topic: String) -> Result<Kept<Source>, String> {
-    let mut kept: Kept<Source> = store::list_kept(&store::kept_dir(&app, SOURCES, &topic)?)?;
+    let Kept { items, problems } = all_sources(&app, &topic)?;
+    Ok(Kept { items: items.into_iter().map(Source::brief).collect(), problems })
+}
+
+pub fn all_sources(app: &AppHandle, topic: &str) -> Result<Kept<Source>, String> {
+    let mut kept: Kept<Source> = store::list_kept(&store::kept_dir(app, SOURCES, topic)?)?;
     for source in &mut kept.items {
-        fill(&app, &topic, source)?;
+        fill(app, topic, source)?;
     }
     Ok(kept)
 }
 
-/// 고친 글과 이름도 가린 뒤 저장하고, 저장한 그대로 돌려준다.
+/// 자료 하나를 고르지 않은 조각까지 모두 준다.
+#[tauri::command(async)]
+pub fn load_source(app: AppHandle, topic: String, id: String) -> Result<Source, String> {
+    load(&app, &topic, &id)
+}
+
+/// 참조를 중단하거나 다시 참조한다. 보내도 된다는 확인은 어느 쪽이든 다시 받는다.
+#[tauri::command(async)]
+pub fn use_source(app: AppHandle, topic: String, id: String, using: bool) -> Result<Source, String> {
+    let mut source = load(&app, &topic, &id)?;
+    source.using = using;
+    for piece in &mut source.pieces {
+        piece.allowed.clear();
+    }
+    keep(&app, &topic, &mut source)?;
+    Ok(source.brief())
+}
+
+/// 고친 글과 이름도 가린 뒤 저장하고, 저장한 것을 목록에 줄 때와 같이 돌려준다.
 /// 보내도 된다는 확인은 화면에서 받지 않는다. 확인할 때와 보낼 내용이 같은 발췌에만 남긴다.
 #[tauri::command(async)]
 pub fn save_source(
@@ -364,6 +400,9 @@ pub fn save_source(
     mut source: Source,
     copy: Option<bool>,
 ) -> Result<Source, String> {
+    if source.partial {
+        return Err("고른 조각만 든 자료라 저장하지 않았습니다. 자료를 다시 열어 주세요.".into());
+    }
     let new = fresh.0.lock().unwrap().get(&source.id).cloned();
     let kept = if new.is_some() { None } else { Some(load(&app, &topic, &source.id)?) };
     source.alias = name_for(&source.alias);
@@ -384,8 +423,7 @@ pub fn save_source(
     }
     keep(&app, &topic, &mut source)?;
     fresh.0.lock().unwrap().remove(&source.id);
-    source.blocked = source.origin.blocked();
-    Ok(source)
+    Ok(source.brief())
 }
 
 /// 화면에 보인 발췌 하나. 보관한 것과 견주어 같을 때만 보내도 된다고 적는다.
@@ -400,10 +438,10 @@ pub struct Seen {
     who: Option<Who>,
 }
 
-/// 사람이 「질문에 활용하기」를 눌렀을 때만 부른다. 고친 뒤의 자료를 모두 돌려준다.
+/// 사람이 「질문에 활용하기」를 눌렀을 때만 부른다. 고친 뒤의 목록을 돌려준다.
 #[tauri::command(async)]
 pub fn allow_sources(app: AppHandle, topic: String, ai: Ai, seen: Vec<Seen>) -> Result<Vec<Source>, String> {
-    let Kept { items: mut sources, .. } = list_sources(app.clone(), topic.clone())?;
+    let Kept { items: mut sources, .. } = all_sources(&app, &topic)?;
     let seen: HashMap<(&str, &str), &Seen> =
         seen.iter().map(|seen| ((seen.source.as_str(), seen.piece.as_str()), seen)).collect();
     let (mut matched, mut changed) = (0, Vec::new());
@@ -428,12 +466,12 @@ pub fn allow_sources(app: AppHandle, topic: String, ai: Ai, seen: Vec<Seen>) -> 
     for n in changed {
         keep(&app, &topic, &mut sources[n])?;
     }
-    Ok(sources)
+    Ok(sources.into_iter().map(Source::brief).collect())
 }
 
 /// 자료 가운데 이 AI로 보내도 된다고 확인한 발췌. 가져온 대화는 넣지 않는다. 부를 때마다 사본을 다시 읽고 원본의 자리도 다시 보아, 참조 중단과 삭제가 바로 듣는다.
 pub fn allowed(app: &AppHandle, topic: &str, ai: Ai) -> Result<Vec<Passage>, String> {
-    let Kept { items: sources, problems } = list_sources(app.clone(), topic.to_string())?;
+    let Kept { items: sources, problems } = all_sources(app, topic)?;
     if !problems.is_empty() {
         return Err(problems.join(" "));
     }
@@ -507,8 +545,9 @@ pub fn new_source(fresh: &Fresh, origin: Origin, name: &str, reading: Reading, c
         allowed: Vec::new(),
         who: piece.who,
     });
-    let pieces = pieces.collect();
-    Source { id, origin, alias: name_for(name), using: true, read_at, notes, pieces, chat, blocked: None }
+    let pieces: Vec<Excerpt> = pieces.collect();
+    let total = pieces.len();
+    Source { id, origin, alias: name_for(name), using: true, read_at, notes, pieces, chat, blocked: None, total, partial: false }
 }
 
 pub fn read_origin(origin: &Origin, text: Option<String>) -> Result<Reading, String> {
@@ -591,6 +630,7 @@ fn fill(app: &AppHandle, topic: &str, source: &mut Source) -> Result<(), String>
         source.pieces[n].allowed = permits.get(&source.pieces[n].id).map(|permit| permit.ais(&seal)).unwrap_or_default();
     }
     source.blocked = source.origin.blocked();
+    source.total = source.pieces.len();
     Ok(())
 }
 

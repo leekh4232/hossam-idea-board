@@ -2,7 +2,6 @@
 /* 내보내기. app.js의 상태와 배치를 읽기만 한다. */
 
 /* ---------- MD와 HTML ---------- */
-const told = () => $('withTalk').checked ? talk.turns : [];
 // 아직 묶지 않은 글도 빠뜨리지 않는다.
 const sections = () => state.pending.length ? [...state.groups, { name: '미분류', items: state.pending }] : state.groups;
 
@@ -19,16 +18,18 @@ const originOf = ({ imported }) => imported ? `가져온 대화의 ${SPOKEN[impo
 function toMd() {
   const blocks = [`# ${mdText(state.title)}`];
   for (const { name, items } of sections()) blocks.push(`## ${mdText(name)}`, items.map(i => `- ${mdText(i.text)}${i.imported ? ` (${mdText(originOf(i))})` : ''}`).join('\n'));
-  if (told().length) blocks.push('## 대화');
-  for (const t of told()) blocks.push(`### ${mdText(t.ask.question)}`, t.answer.split(/\r?\n/).map(mdText).join('  \n'));
   return blocks.join('\n\n') + '\n';
+}
+// 대화는 언제나 보드와 다른 파일에 적는다.
+function toTalkMd() {
+  const turns = talk.turns.flatMap(t => [`## ${mdText(t.ask.question)}`, t.answer.split(/\r?\n/).map(mdText).join('  \n')]);
+  return [`# ${mdText(state.title)}: 대화`, ...turns].join('\n\n') + '\n';
 }
 
 const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const HTML_STYLE = 'body{max-width:960px;margin:48px auto;padding:0 24px;font:16px/1.6 "Apple SD Gothic Neo","Malgun Gothic",sans-serif;color:#1e272b;word-break:keep-all;overflow-wrap:anywhere}main{columns:260px;column-gap:24px;margin-bottom:40px}section{break-inside:avoid;margin:0 0 24px;padding:16px 18px;background:#f3f1ea}h2{margin:0 0 8px;font-size:18px}ul{margin:0;padding-left:20px}h3{margin:24px 0 4px;font-size:16px}p{margin:0;white-space:pre-wrap}';
+const HTML_STYLE = 'body{max-width:960px;margin:48px auto;padding:0 24px;font:16px/1.6 "Apple SD Gothic Neo","Malgun Gothic",sans-serif;color:#1e272b;word-break:keep-all;overflow-wrap:anywhere}main{columns:260px;column-gap:24px;margin-bottom:40px}section{break-inside:avoid;margin:0 0 24px;padding:16px 18px;background:#f3f1ea}h2{margin:0 0 8px;font-size:18px}ul{margin:0;padding-left:20px}';
 function toHtml() {
   const board = sections().map(({ name, items }) => `<section><h2>${esc(name)}</h2><ul>${items.map(i => `<li>${esc(i.text)}${i.imported ? ` <small>(${esc(originOf(i))})</small>` : ''}</li>`).join('')}</ul></section>`).join('\n');
-  const turns = told().map(t => `<h3>${esc(t.ask.question)}</h3>\n<p>${esc(t.answer)}</p>`).join('\n');
   return `<!doctype html>
 <html lang="ko">
 <head>
@@ -43,7 +44,7 @@ function toHtml() {
 <main>
 ${board}
 </main>
-${turns && `<h2>대화</h2>\n${turns}\n`}</body>
+</body>
 </html>
 `;
 }
@@ -202,16 +203,23 @@ function fileName(title) {
   const name = [...plain].slice(0, 60).join('').replace(/^[. ]+|[. ]+$/g, '') || '이름 없는 보드';
   return /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name) ? `_${name}` : name;
 }
-const MAKERS = { md: () => new TextEncoder().encode(toMd()), html: () => new TextEncoder().encode(toHtml()), png: toPng, pdf: toPdf };
+const bytesOf = text => new TextEncoder().encode(text);
+const MAKERS = { md: () => bytesOf(toMd()), html: () => bytesOf(toHtml()), png: toPng, pdf: toPdf };
+// 보드를 저장한 뒤에 부른다. 실패해도 보드의 파일은 그대로 두고, 알릴 말을 준다.
+async function saveTalk() {
+  if (!talk.turns.length) return '나눈 대화가 없어 대화 파일은 만들지 않았습니다.';
+  try { return `대화는 따로 저장했습니다. ${await invoke('write_talk', bytesOf(toTalkMd()))}`; } catch (e) { return `보드만 저장했고, 대화는 저장하지 못했습니다. ${e.message || e}`; }
+}
 async function exportAs(kind) {
   closePops();
-  const picture = kind === 'png' || kind === 'pdf';
+  const withTalk = $('withTalk').checked, picture = kind === 'png' || kind === 'pdf';
   if (picture && !state.groups.length) return say('보드에 묶은 글이 없어 그림으로 만들 것이 없습니다');
   try {
-    if ($('withTalk').checked && !picture) await loadEarlier(true);
+    if (withTalk) await loadEarlier(true);
+    if (withTalk && talk.earlier) return;  // 앞의 문답을 읽지 못했고, 까닭은 loadEarlier가 알렸다
     if (!await invoke('pick_export', { name: fileName(state.title), kind })) return;
     const left = picture ? state.pending.length : 0, path = await invoke('write_export', await MAKERS[kind]());
-    say(`저장했습니다. ${path}` + (left ? ` 아직 묶지 않은 글 ${left}개는 넣지 않았습니다.` : ''), 8000);
+    say([`저장했습니다. ${path}`, left && `아직 묶지 않은 글 ${left}개는 넣지 않았습니다.`, withTalk && await saveTalk()].filter(Boolean).join(' '), withTalk ? 12000 : 8000);
   } catch (e) { say(`내보내지 못했습니다. ${e.message || e}`, 15000); }
 }
 document.querySelectorAll('[data-x]').forEach(b => { b.onclick = () => exportAs(b.dataset.x); });

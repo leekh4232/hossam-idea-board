@@ -99,6 +99,7 @@ fn main() {
             digest::imagine,
             export::pick_export,
             export::write_export,
+            export::write_talk,
             feedback::open_feedback,
             feedback::save_feedback,
             feedback::feedback_login,

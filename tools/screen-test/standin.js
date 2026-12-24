@@ -293,6 +293,13 @@ const COMMANDS = {
   write_export: function (raw) {
     if (!raw || !Array.isArray(raw.bytes)) refuse('파일의 내용을 받지 못했습니다.');
     const name = this.picked || refuse('저장할 곳을 고르지 않았습니다.'); this.picked = null;
+    this.saved.push({ name, text: Buffer.from(raw.bytes).toString('utf8') }); this.written = name;
+    return `/시험/${name}`;
+  },
+  write_talk: function (raw) {
+    if (!raw || !Array.isArray(raw.bytes)) refuse('파일의 내용을 받지 못했습니다.');
+    const beside = this.written || refuse('보드를 먼저 저장해야 합니다.'); this.written = null;
+    const name = beside.replace(/\.[^.]*$/, ' 대화.md');
     this.saved.push({ name, text: Buffer.from(raw.bytes).toString('utf8') });
     return `/시험/${name}`;
   },

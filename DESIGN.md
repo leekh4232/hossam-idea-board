@@ -974,7 +974,7 @@ Slidev의 장, 머리말, 발표 노트는 AI의 답을 칸으로 받아 앱이 
 18. 전송량 줄이기, Codex의 앱 전용 로그인, 오래된 문답의 기억 (구현, 사용 확인 전)
 19. 대화마다 고르는 작업 폴더와 앞 버전에서 옮기기 (구현, 사용 확인 전)
 20. 원본 복사, 붙여 넣은 글의 보존, 발췌 이어 고르기, 앱 없이 읽는 파일 (구현, 사용 확인 전)
-21. 앱 안에서 하는 업데이트 (구현, 서명 키를 만들기 전, 사용 확인 전)
+21. 앱 안에서 하는 업데이트 (구현, 사용 확인 전)
 
 ### 빌드
 
@@ -1001,7 +1001,7 @@ npm run build
 - 업데이트용 파일: 맥은 `hossam-idea-board-macos-arm64.app.tar.gz`, 윈도우는 위의 설치 파일을 그대로 씀. 배포 빌드에서만 `src-tauri/tauri.release.conf.json`을 더해 만들고 서명함. 키가 없는 컴퓨터의 `npm run build`는 그대로 됨
 - 버전 정보: `latest.json`에 버전, 바뀐 점, 두 운영체제의 주소와 서명을 넣음. 두 빌드가 모두 끝난 뒤 `tools/release/latest.mjs`가 만들고, `gh release create`가 파일을 모두 올린 뒤에 공개하므로 한쪽만 든 것은 보이지 않음
 - 바뀐 점: `.github/release-notes.md`에서 「## (버전)에서」로 시작하는 절만 앱에 보임. 그 절이 없으면 배포가 멈춤
-- 업데이트 서명 키: 공개 키는 `src-tauri/tauri.conf.json`의 `plugins.updater.pubkey`, 개인 키와 암호는 GitHub Actions 비밀값 `TAURI_SIGNING_PRIVATE_KEY`와 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. **아직 만들지 않아 공개 키가 비어 있고, 셋 가운데 하나라도 없으면 배포 빌드가 시작하자마자 멈춤.** 서명한 키가 공개 키와 달라도 공개하지 않음
+- 업데이트 서명 키: 공개 키는 `src-tauri/tauri.conf.json`의 `plugins.updater.pubkey`, 개인 키와 암호는 GitHub Actions 비밀값 `TAURI_SIGNING_PRIVATE_KEY`와 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. 원본은 Mac Studio의 `~/.tauri/hossam-idea-board.key`와 `.key.password`에 있음. 셋 가운데 하나라도 없으면 배포 빌드가 시작하자마자 멈춤. 서명한 키가 공개 키와 달라도 공개하지 않음
 - 키를 잃었을 때: 이미 설치된 앱은 새 키로 서명한 버전을 받아들이지 않아, 모든 사용자가 직접 내려받아 다시 설치해야 함
 - 버전을 적는 곳: `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`
 - 소개 페이지: `docs/`를 GitHub Pages로 https://hib.hossam.kr 에 공개함

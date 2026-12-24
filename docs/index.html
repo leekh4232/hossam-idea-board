@@ -24,7 +24,7 @@
 <div class="hero">
   <header class="wrap top">
     <a class="brand" href="/"><img src="icon.svg" width="34" height="34" alt="">Hossam Idea Board</a>
-    <nav aria-label="주요 메뉴"><a href="#talk">대화</a><a href="#board">보드</a><a href="#source">자료</a><a href="#make">만들기</a><a href="#uses">쓰임새</a><a href="#install">설치</a></nav>
+    <nav aria-label="주요 메뉴"><a href="#talk">대화</a><a href="#board">보드</a><a href="#source">자료</a><a href="#make">만들기</a><a href="#folder">폴더</a><a href="#uses">쓰임새</a><a href="#install">설치</a></nav>
   </header>
   <section class="wrap">
     <div class="pitch">
@@ -33,7 +33,7 @@
         <p class="lead">주제를 적으면 AI가 한 번에 하나씩 묻습니다. 답에서 나온 생각은 포스트잇으로 보드에 붙고, 다듬은 보드는 문서와 슬라이드로 이어집니다.</p>
         <div class="actions"><a class="btn" href="https://github.com/leekh4232/hossam-idea-board/releases/latest/download/hossam-idea-board-macos-arm64.dmg">맥용 내려받기</a><a class="btn" href="https://github.com/leekh4232/hossam-idea-board/releases/latest/download/hossam-idea-board-windows-x64-setup.exe">윈도우용 내려받기</a></div>
       </div>
-      <p class="need"><b>먼저 필요한 것: Claude Code나 Codex</b>둘 가운데 하나를 이 컴퓨터에 설치하고 로그인해 두어야 합니다. API 키 없이 그 로그인을 그대로 쓰며, 적은 글은 고른 AI의 회사(Anthropic이나 OpenAI)로 전송됩니다.</p>
+      <p class="need"><b>먼저 필요한 것: Claude Code나 Codex</b>둘 가운데 하나를 이 컴퓨터에 설치하고 로그인해 두어야 합니다. API 키 없이 쓰며, Codex는 앱에서 한 번 더 로그인합니다. 적은 글은 고른 AI의 회사(Anthropic이나 OpenAI)로 전송됩니다.</p>
     </div>
     <figure>
       <div class="app" role="img" aria-label="왼쪽에는 AI의 질문과 답이, 오른쪽 보드에는 모임 방식, 책 고르기, 첫 모임, 걱정으로 묶인 포스트잇 네 장이 있는 예시 화면">
@@ -63,7 +63,7 @@
       <div class="text">
         <h3>대화하기</h3>
         <p>AI가 앞의 답을 듣고 다음 질문을 고릅니다. 답에서 핵심만 뽑아 보드에 바로 붙이고, 어느 답에서 나왔는지도 남깁니다.</p>
-        <ul class="list"><li>한 번에 하나씩 나오는 질문</li><li>말이 막힐 때의 「예시 보기」와 「다른 질문」</li><li>방금 한 답을 다시 쓰는 「이 답 고치기」</li><li>다시 열면 멈춘 질문부터 이어지는 대화</li></ul>
+        <ul class="list"><li>한 번에 하나씩 나오는 질문</li><li>말이 막힐 때의 「예시 보기」와 「다른 질문」</li><li>방금 한 답을 다시 쓰는 「이 답 고치기」</li><li>다시 열면 멈춘 질문부터 이어지는 대화</li><li>질문과 답의 글까지 찾는 지난 대화 검색</li><li>길어진 대화를 짧게 이어 적은 기억. 화면에서 고치거나 지우기 가능</li></ul>
         <h3>바로 적기</h3>
         <p>단어든 문장이든 한 줄씩 쏟아 넣으면 AI가 비슷한 것끼리 묶고 이름을 붙입니다. 정리하는 때는 입력을 멈출 때, 버튼을 누를 때, 한 줄마다 가운데 고릅니다.</p>
       </div>
@@ -112,7 +112,7 @@
     <div class="text">
       <h2>자료와 폴더를 근거로 한 대화</h2>
       <p>참고할 자료를 넣으면 AI가 그 내용을 근거로 묻습니다. 질문 아래에는 근거로 든 글의 이름과 위치가 붙고, 누르면 원문이 펴집니다.</p>
-      <ul class="list"><li>MD, TXT, ipynb, PDF, docx 파일과 로그인 없이 볼 수 있는 웹페이지</li><li>폴더 하나를 등록해 하위 폴더의 파일까지 한 번에 보는 목록</li><li>낱말로 찾는 관련된 글</li><li>더해지고 바뀌고 없어진 파일을 알려 주는 「다시 살피기」</li><li>AI로 보낼 글을 직접 고르고 고치는 「보낼 내용 확인」</li></ul>
+      <ul class="list"><li>MD, TXT, ipynb, PDF, docx 파일과 로그인 없이 볼 수 있는 웹페이지</li><li>파일, 폴더, 붙여 넣는 글을 한 번에 여러 개 등록</li><li>폴더를 등록해 하위 폴더의 파일까지 한 번에 보는 목록</li><li>낱말로 찾는 관련된 글</li><li>더해지고 바뀌고 없어진 파일을 알려 주는 「다시 살피기」</li><li>AI로 보낼 글을 직접 고르고 고치는 「보낼 내용 확인」</li></ul>
       <p>원본 파일은 읽기만 합니다. 고른 글만 근거로 쓰고, 언제든 참조를 멈출 수 있습니다.</p>
     </div>
     <figure>
@@ -179,7 +179,19 @@
   </div>
 </section>
 
-<section class="tint" id="uses">
+<section class="tint" id="folder">
+  <div class="wrap">
+    <div class="head"><h2>대화마다 하나씩 두는 작업 폴더</h2><p>0.0.2부터 대화를 직접 고른 폴더에 저장합니다. 앱은 그 안의 idea-board 폴더에만 쓰고, 원래 있던 파일은 고치지 않습니다.</p></div>
+    <div class="makes">
+      <div><h3>앱 없이 읽는 기록</h3><p>보드와 문답이 「보드.md」와 「대화.md」로 남습니다. 여기에서 고친 것은 앱에 반영되지 않습니다.</p></div>
+      <div><h3>다른 컴퓨터에서 이어 가기</h3><p>폴더를 옮긴 뒤 「다른 폴더 열기」로 엽니다. 동기화하는 폴더이면 다 받은 뒤에 열고, 두 컴퓨터에서 한꺼번에 고치지 마세요.</p></div>
+      <div><h3>0.0.1에서 나눈 대화</h3><p>처음 켤 때 상위 폴더를 고르면 대화마다 새 폴더를 만들어 복사합니다. 앞 버전의 대화는 그대로 남습니다.</p></div>
+      <div><h3>저장할 때 주의할 점</h3><p>폴더의 글은 암호로 잠그지 않으며, 원본 파일을 복사하면 비밀번호나 연락처도 가려지지 않은 채 남습니다. 함께 쓰는 폴더이면 다른 사람에게도 보입니다.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="uses">
   <div class="wrap">
     <div class="head"><h2>쓰임새 예시</h2></div>
     <div class="uses">
@@ -193,9 +205,9 @@
   </div>
 </section>
 
-<section id="install">
+<section class="tint" id="install">
   <div class="wrap">
-    <div class="head"><h2>내려받기와 설치</h2><p>무료 오픈소스 앱입니다. 설치한 뒤 설정에서 Claude Code와 Codex 가운데 쓸 AI를 고릅니다. 유료 서명이 없어 처음 열 때 경고가 뜨니, 아래 단추로 받은 파일일 때만 이 방법으로 여세요.</p></div>
+    <div class="head"><h2>내려받기와 설치</h2><p>무료 오픈소스 앱이며 지금 버전은 0.0.2입니다. <a href="https://github.com/leekh4232/hossam-idea-board/releases/latest">바뀐 점</a>은 릴리스에 있습니다. 설치한 뒤 설정에서 Claude Code와 Codex 가운데 쓸 AI를 고릅니다. Codex는 설정의 「Codex 로그인」으로 앱에서 한 번 더 로그인합니다. 유료 서명이 없어 처음 열 때 경고가 뜨니, 아래 단추로 받은 파일일 때만 이 방법으로 여세요.</p></div>
     <div class="install">
       <div>
         <h3>맥</h3><p>Apple 실리콘(M1 이후)과 macOS 13.3 이상에서 씁니다.</p>

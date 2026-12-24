@@ -78,7 +78,7 @@ body{display:block;overflow:auto}
 .detail ul{padding-left:20px}
 .detail button{padding:5px 12px;border:1px solid var(--chrome-line);border-radius:7px;background:var(--chrome-2)}
 .detail:popover-open{display:block}
-@media (hover:hover){.peek:hover+.detail{display:block}}
+@media (hover:hover){.peek:hover+.detail{display:block}.peek:hover+.detail:not(:popover-open){pointer-events:none}}
 @media (max-width:640px){.detail{inset:auto 8px 8px 8px;width:auto;max-height:60vh}}`;
 // 글꼴이 다른 컴퓨터에서도 글이 상자 밑으로 넘치지 않게, 화면에서 줄이 바뀐 곳을 그대로 굳힌다.
 function freezeLines(el) {

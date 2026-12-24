@@ -901,7 +901,7 @@ function renderPast() {
   renderPastNote();
 }
 function renderPastNote() {
-  $('pastNote').textContent = picked.size ? `고른 ${picked.size}개의 제목, 출처와 「보낼 내용」이 ${conf.ai}를 거쳐 ${SENT[conf.ai]} 전송됩니다. 참고를 그만둘 때까지 답할 때마다 함께 보냅니다. 비밀번호나 토큰처럼 보이는 값은 (가림)으로 바꿨지만 빠진 것이 있을 수 있으니, 비밀번호나 개인정보가 없는지 확인해 주세요.` : '작업을 고르면 보낼 내용을 먼저 보여 줍니다.';
+  $('pastNote').textContent = picked.size ? `고른 ${picked.size}개의 제목, 출처와 「보낼 내용」이 ${conf.ai}를 거쳐 ${SENT[conf.ai]} 전송됩니다. 작업마다 첫 질문에는 모두 보내고, 그 뒤로는 참고를 그만둘 때까지 답할 때마다 관련된 것 2개씩 보냅니다. 비밀번호나 토큰처럼 보이는 값은 (가림)으로 바꿨지만 빠진 것이 있을 수 있으니, 비밀번호나 개인정보가 없는지 확인해 주세요.` : '작업을 고르면 보낼 내용을 먼저 보여 줍니다.';
 }
 function showPast(on) {
   pastOpen = on; picked.clear(); $('pastFind').value = ''; clearTimeout(pastTimer);

@@ -65,8 +65,12 @@ pub const IMPORTED_PROMPT: &str = include_str!("imported-prompt.md");
 /// 보내지 않는 자료를 근거로 한 질문의 자리에 넣는 말. 하나라도 넣었으면 그 지시문을 덧붙인다.
 const WITHHELD: &str = "(보내지 않는 자료를 근거로 한 질문)";
 const WITHHELD_PROMPT: &str = include_str!("withheld-prompt.md");
-/// 대화에서, 그리고 가져온 대화를 정리할 때 한 번에 보낼 발췌의 양.
+/// 보드의 글을 덜어 내고 보낼 때만 덧붙인다.
+const BOARD_PROMPT: &str = include_str!("board-prompt.md");
+/// 「질문에 활용하기」를 누른 바로 다음 질문과, 가져온 대화를 정리할 때 한 번에 보낼 발췌의 양.
 pub const TALK_MATERIAL: Budget = Budget { chars: 8000, pieces: 12 };
+/// 그 뒤로 답할 때마다 다시 보낼 발췌의 양.
+const TALK_MATERIAL_AGAIN: Budget = Budget { chars: 3000, pieces: 4 };
 /// 자료를 보낼 때의 대화. 답 형식에 질문마다 근거의 번호(basis)를 더한 것만 다르다.
 static TALK_WITH_MATERIAL: LazyLock<Job> = LazyLock::new(|| {
     let mut schema: Value = serde_json::from_str(TALK.schema).unwrap();
@@ -236,15 +240,24 @@ pub async fn ask_talk(
     let past = request["past_work"].as_array();
     let asked = past.map_or(0, |past| past.iter().filter(|work| work["ask"] == true).count());
     let mut more = if past.is_some() { PAST_PROMPT.to_string() } else { String::new() };
-    if has_imported(&request["board"]) {
-        more.push_str(IMPORTED_PROMPT);
-    }
     let mut job = &TALK;
     let passages = source::allowed(&app, &topic, ai)?;
     if withhold(&mut request, &passages) {
         more.push_str(WITHHELD_PROMPT);
     }
-    let material = choose_material(passages, &request);
+    let about = talk_about(&request);
+    let about: Vec<(&str, f64)> = about.iter().map(|(text, weight)| (text.as_str(), *weight)).collect();
+    if evidence::trim_board(&mut request["board"], &about) {
+        more.push_str(BOARD_PROMPT);
+    }
+    if has_imported(&request["board"]) {
+        more.push_str(IMPORTED_PROMPT);
+    }
+    if let Some(past) = request.get_mut("past_work") {
+        evidence::trim_past(past, &about);
+    }
+    let budget = if request["materials_first"] == true { TALK_MATERIAL } else { TALK_MATERIAL_AGAIN };
+    let material = evidence::choose(passages, &about, &budget);
     if let Some(chosen) = &material {
         chosen.put_into(&mut request);
         more.push_str(MATERIAL_PROMPT);
@@ -291,14 +304,12 @@ fn withhold(request: &mut Value, passages: &[Passage]) -> bool {
     any
 }
 
-/// 방금 한 답과 가장 가까운 것을 고르고, 주제와 앞의 문답은 덜 무겁게 본다.
-fn choose_material(passages: Vec<Passage>, request: &Value) -> Option<Chosen> {
+/// 보낼 것을 고를 때 견줄 글과 그 무게. 방금 한 답을 가장 무겁게, 주제와 앞의 문답은 덜 무겁게 본다.
+fn talk_about(request: &Value) -> Vec<(String, f64)> {
     let mut about = vec![(&request["topic"], 1.0), (&request["latest"]["answer"], 3.0), (&request["latest"]["question"], 1.0)];
     let recent = request["recent_turns"].as_array().into_iter().flatten().rev().take(2);
     about.extend(recent.map(|turn| (&turn["answer"], 1.0)));
-    let about: Vec<(&str, f64)> =
-        about.into_iter().filter_map(|(text, weight)| Some((text.as_str()?, weight))).collect();
-    evidence::choose(passages, &about, &TALK_MATERIAL)
+    about.into_iter().filter_map(|(text, weight)| Some((text.as_str()?.to_string(), weight))).collect()
 }
 
 #[tauri::command]

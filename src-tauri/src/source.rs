@@ -1,7 +1,7 @@
 //! 주제마다 자료의 사본을 둔다. 사본에는 뽑은 글만 담고, 원본은 읽기만 한다.
 //!
-//! 자료 하나가 `sources/<주제의 번호>/<자료의 번호>.json` 하나다. 주제 파일과 따로 두어,
-//! 자료를 모르는 앞 버전의 앱이 주제를 다시 저장해도 사라지지 않는다.
+//! 자료 하나가 작업 폴더의 `idea-board/sources/<자료의 번호>.json` 하나다. 원본의 절대 경로와
+//! 보내도 된다는 확인은 거기에 적지 않고, 이 컴퓨터의 앱 데이터 폴더에 따로 둔다.
 //! 원본의 위치는 화면이 정하지 못한다. 사람이 고르거나 적은 것을 여기에서 기억해 두고 그것만 다시 읽는다.
 
 use crate::ai::Ai;
@@ -11,7 +11,8 @@ use crate::evidence::Passage;
 use crate::guard;
 use crate::past::hide_secrets;
 use crate::read::{self, Kind, Reading, Who};
-use crate::store::{self, Kept};
+use crate::store::{self, Kept, Permit, CONSENT, PLACES};
+use crate::workspace;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -21,7 +22,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
-const SOURCES: &str = "sources";
+pub const SOURCES: &str = "sources";
+const ORIGINALS: &str = "originals";
 const EXTENSIONS: [&str; 7] = ["md", "markdown", "txt", "text", "ipynb", "pdf", "docx"];
 const CHAT_EXTENSIONS: [&str; 6] = ["zip", "json", "md", "markdown", "txt", "text"];
 const MAX_NAME: usize = 120;
@@ -44,6 +46,23 @@ pub struct Origin {
     /// 등록한 폴더에서 읽은 파일이면 있다. 다시 읽을 때도 그 폴더 밖으로 나가지 않는다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<InFolder>,
+    /// 작업 폴더 안에 원래 있던 파일이면 그 폴더 기준의 상대 경로. 다른 컴퓨터에서도 다시 읽을 수 있다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inside: Option<String>,
+    /// 작업 폴더의 originals에 복사해 둔 원본의 이름.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copied: Option<String>,
+    /// 원본 내용의 해시. 다른 컴퓨터에서도 같은 파일인지 안다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
+}
+
+/// 이 컴퓨터에서 원본이 있는 자리.
+#[derive(Serialize, Deserialize)]
+struct Spot {
+    at: String,
+    /// 등록한 폴더에서 읽었으면 그 폴더.
+    root: Option<String>,
 }
 
 /// 등록한 폴더와, 그 폴더 기준의 상대 경로. 상대 경로는 `/`로 나눈다.
@@ -104,7 +123,7 @@ pub struct Chat {
 
 #[derive(Serialize, Deserialize)]
 pub struct Source {
-    id: String,
+    pub id: String,
     /// 화면에서 받은 값은 쓰지 않고, 저장할 때 기억해 둔 것으로 채운다.
     #[serde(default)]
     pub origin: Origin,
@@ -125,6 +144,12 @@ pub struct Source {
 }
 
 impl Source {
+    /// 보내도 된다는 확인을 견줄 때 보는 것. 하나라도 바뀌면 다시 확인받는다.
+    fn seal(&self, piece: &Excerpt) -> Vec<String> {
+        let (place, text, who) = piece.shown();
+        [self.alias.as_str(), place, text].map(String::from).into_iter().chain([format!("{who:?}")]).collect()
+    }
+
     pub fn passage(&self, piece: &Excerpt) -> Passage {
         let (place, text, who) = piece.shown();
         Passage { source: self.id.clone(), name: self.alias.clone(), place: place.into(), text: text.into(), who }
@@ -212,21 +237,31 @@ pub async fn pick_source(
     Ok(Some(batch))
 }
 
-/// 보관한 자료의 원본이 있는 자리. 링크를 풀어 견준다.
-fn kept_files(app: AppHandle, topic: String) -> Result<HashSet<PathBuf>, String> {
-    let sources = list_sources(app, topic)?.items.into_iter();
-    let files = sources.filter(|source| source.chat.is_none() && matches!(source.origin.from, From::File));
-    Ok(files.map(|source| std::fs::canonicalize(&source.origin.at).map_or(source.origin.at.into(), |real| guard::plain(&real))).collect())
+/// 보관한 자료의 원본이 있는 자리와 내용의 해시. 자리는 링크를 풀어 견준다.
+struct Have {
+    files: HashSet<PathBuf>,
+    hashes: HashSet<String>,
 }
 
-/// have에 있는 파일이면 None이다.
-async fn add_file(fresh: &State<'_, Fresh>, path: &Path, have: &mut HashSet<PathBuf>) -> Result<Option<Source>, String> {
+fn kept_files(app: AppHandle, topic: String) -> Result<Have, String> {
+    let sources = list_sources(app, topic)?.items.into_iter();
+    let origins: Vec<Origin> = sources.filter(|source| source.chat.is_none() && matches!(source.origin.from, From::File)).map(|source| source.origin).collect();
+    Ok(Have {
+        hashes: origins.iter().filter_map(|origin| origin.hash.clone()).collect(),
+        files: origins.into_iter().map(|origin| std::fs::canonicalize(&origin.at).map_or(origin.at.into(), |real| guard::plain(&real))).collect(),
+    })
+}
+
+/// 이미 보관한 파일이거나, 자리가 달라도 내용이 같으면 None이다.
+async fn add_file(fresh: &State<'_, Fresh>, path: &Path, have: &mut Have) -> Result<Option<Source>, String> {
     let format = format_of(path).ok_or("MD, TXT, ipynb, PDF, docx 파일만 읽습니다.")?;
     let at = guard::plain(&guard::resolve(path)?);
-    let origin = Origin { from: From::File, format: format.into(), at: at.display().to_string(), folder: None };
-    if !have.insert(at) {
+    let file = at.clone();
+    let hash = apart(move || Ok(store::hash(&read_file(&file, None)?))).await?;
+    if !have.files.insert(at.clone()) || !have.hashes.insert(hash.clone()) {
         return Ok(None);
     }
+    let origin = Origin { from: From::File, format: format.into(), at: at.display().to_string(), hash: Some(hash), ..Origin::default() };
     add(fresh.clone(), origin, file_name_of(path), None, None).await.map(Some)
 }
 
@@ -251,7 +286,7 @@ pub async fn pick_chat(
         return Err("ChatGPT나 Claude의 내보내기 묶음(ZIP, JSON)과 MD, TXT 파일만 읽습니다.".into());
     }
     if !["zip", "json"].contains(&extension.as_str()) {
-        let origin = Origin { from: From::File, format: "chat-text".into(), at, folder: None };
+        let origin = Origin { from: From::File, format: "chat-text".into(), at, ..Origin::default() };
         return add(fresh, origin, name, None, Some(Chat::default())).await.map(|source| Some(PickedChat::Source(source)));
     }
     let asked = at.clone();
@@ -264,7 +299,7 @@ pub async fn pick_chat(
 #[tauri::command]
 pub async fn read_chat(fresh: State<'_, Fresh>, bundle: State<'_, Bundle>, head: Head) -> Result<Source, String> {
     let path = bundle.0.lock().unwrap().clone();
-    let origin = Origin { from: From::File, format: "chat".into(), at: path.clone(), folder: None };
+    let origin = Origin { from: From::File, format: "chat".into(), at: path.clone(), ..Origin::default() };
     let wanted = serde_json::to_string(&Wanted { path, file: head.file, at: head.at }).map_err(|e| e.to_string())?;
     let chat = Chat { service: Some(head.service), time: head.time };
     add(fresh, origin, head.title, Some(wanted), Some(chat)).await
@@ -282,7 +317,7 @@ pub async fn fetch_source(fresh: State<'_, Fresh>, address: String) -> Result<So
     let address = read::web_address(&address)?;
     // 물음표 뒤에는 열쇠나 개인정보가 붙기도 해 보낼 이름에는 넣지 않는다.
     let name = format!("{}{}", address.host_str().unwrap_or_default(), address.path().trim_end_matches('/'));
-    let origin = Origin { from: From::Url, format: "url".into(), at: address.into(), folder: None };
+    let origin = Origin { from: From::Url, format: "url".into(), at: address.into(), ..Origin::default() };
     add(fresh, origin, name, None, None).await
 }
 
@@ -298,9 +333,13 @@ pub async fn paste_source(fresh: State<'_, Fresh>, name: String, text: String) -
 /// 보관한 자료의 원본을 다시 읽는다. 사본은 바꾸지 않는다.
 #[tauri::command]
 pub async fn reread_source(app: AppHandle, topic: String, id: String) -> Result<Reading, String> {
-    let path = source_file(&app, &topic, &id)?;
     apart(move || {
-        let origin = load(&path)?.origin;
+        let origin = load(&app, &topic, &id)?.origin;
+        // 원본의 자리를 모르거나 그 자리에 없으면 복사해 둔 원본을 읽는다.
+        if let Some(copied) = origin.copied.as_ref().filter(|_| !Path::new(&origin.at).is_file()) {
+            let dir = store::kept_dir(&app, ORIGINALS, &topic)?;
+            return read::read_apart(&origin.format, &read_file(&dir.join(copied), Some(&dir))?);
+        }
         read_origin(&origin, None)
     })
     .await
@@ -310,7 +349,7 @@ pub async fn reread_source(app: AppHandle, topic: String, id: String) -> Result<
 pub fn list_sources(app: AppHandle, topic: String) -> Result<Kept<Source>, String> {
     let mut kept: Kept<Source> = store::list_kept(&store::kept_dir(&app, SOURCES, &topic)?)?;
     for source in &mut kept.items {
-        source.blocked = source.origin.blocked();
+        fill(&app, &topic, source)?;
     }
     Ok(kept)
 }
@@ -323,10 +362,10 @@ pub fn save_source(
     fresh: State<'_, Fresh>,
     topic: String,
     mut source: Source,
+    copy: Option<bool>,
 ) -> Result<Source, String> {
-    let path = source_file(&app, &topic, &source.id)?;
     let new = fresh.0.lock().unwrap().get(&source.id).cloned();
-    let kept = if new.is_some() { None } else { Some(load(&path)?) };
+    let kept = if new.is_some() { None } else { Some(load(&app, &topic, &source.id)?) };
     source.alias = name_for(&source.alias);
     for edit in source.pieces.iter_mut().filter_map(|piece| piece.edit.as_mut()) {
         edit.place = hide_secrets(&edit.place);
@@ -340,8 +379,10 @@ pub fn save_source(
         piece.allowed = same.map(|old| old.allowed.clone()).unwrap_or_default();
     }
     source.origin = new.or(kept.map(|old| old.origin)).unwrap_or_default();
-    source.blocked = None;
-    store::save(&path, &source)?;
+    if copy == Some(true) {
+        copy_original(&app, &topic, &mut source)?;
+    }
+    keep(&app, &topic, &mut source)?;
     fresh.0.lock().unwrap().remove(&source.id);
     source.blocked = source.origin.blocked();
     Ok(source)
@@ -385,7 +426,7 @@ pub fn allow_sources(app: AppHandle, topic: String, ai: Ai, seen: Vec<Seen>) -> 
         return Err("보관한 발췌가 화면에 보인 것과 달라 확인을 저장하지 않았습니다. 다시 열어 확인해 주세요.".into());
     }
     for n in changed {
-        store::save(&source_file(&app, &topic, &sources[n].id)?, &sources[n])?;
+        keep(&app, &topic, &mut sources[n])?;
     }
     Ok(sources)
 }
@@ -407,7 +448,7 @@ pub fn allowed(app: &AppHandle, topic: &str, ai: Ai) -> Result<Vec<Passage>, Str
 
 /// 가져온 대화 하나에서 고른 발화. ai가 있으면 그 AI로 보내도 된다고 확인한 것만 준다. 참조를 중단했으면 비어 있다.
 pub fn chat_passages(app: &AppHandle, topic: &str, id: &str, ai: Option<Ai>) -> Result<Vec<Passage>, String> {
-    let chat = load(&source_file(app, topic, id)?)?;
+    let chat = load(app, topic, id)?;
     if let Some(reason) = chat.origin.blocked() {
         return Err(format!("{reason} 그래서 이 대화도 보내지 않습니다."));
     }
@@ -415,9 +456,15 @@ pub fn chat_passages(app: &AppHandle, topic: &str, id: &str, ai: Option<Ai>) -> 
     Ok(sent.map(|piece| chat.passage(piece)).collect())
 }
 
-/// 사본만 지운다. 원본, 대화, 보드는 그대로다. 가져온 대화이면 그 정리도 지운다.
+/// 사본과 작업 폴더에 복사한 원본만 지운다. 원래 자리의 원본, 대화, 보드는 그대로다. 가져온 대화이면 그 정리도 지운다.
 #[tauri::command(async)]
 pub fn delete_source(app: AppHandle, topic: String, id: String) -> Result<(), String> {
+    if let Some(copied) = load(&app, &topic, &id)?.origin.copied {
+        store::remove_kept(&store::kept_dir(&app, ORIGINALS, &topic)?.join(copied))?;
+    }
+    for folder in [CONSENT, PLACES] {
+        store::remove_kept(&store::kept_file(&app, folder, &topic, &id)?)?;
+    }
     store::remove_kept(&store::kept_file(&app, DIGESTS, &topic, &id)?)?;
     store::remove_kept(&source_file(&app, &topic, &id)?)
 }
@@ -467,6 +514,9 @@ pub fn new_source(fresh: &Fresh, origin: Origin, name: &str, reading: Reading, c
 pub fn read_origin(origin: &Origin, text: Option<String>) -> Result<Reading, String> {
     let input = match (text, &origin.from) {
         (Some(text), _) => text.into_bytes(),
+        (None, From::File) if !Path::new(&origin.at).is_absolute() => {
+            return Err("이 컴퓨터에서는 원본이 있는 자리를 모릅니다. 원본을 다시 고르면 새 자료로 넣을 수 있습니다.".into())
+        }
         (None, From::File) => read_file(Path::new(&origin.at), origin.folder.as_ref().map(|folder| Path::new(&folder.root)))?,
         (None, From::Url) => origin.at.clone().into_bytes(),
         (None, From::Paste) => return Err("붙여 넣은 글은 다시 읽을 원본이 없습니다.".into()),
@@ -493,8 +543,83 @@ pub fn name_for(name: &str) -> String {
     crate::ai::tidy(&hide_secrets(name), MAX_NAME)
 }
 
-fn load(path: &Path) -> Result<Source, String> {
-    store::load_kept(path)?.ok_or("보관한 사본이 없습니다.".into())
+/// 자료를 작업 폴더에 쓴다. 확인과 절대 경로는 떼어 이 컴퓨터에만 둔다.
+/// 확인은 글의 해시와 함께 적으므로, 둘 사이에 꺼져도 확인하지 않은 글이 확인한 것이 되지 않는다.
+pub fn keep(app: &AppHandle, topic: &str, source: &mut Source) -> Result<(), String> {
+    let origin = source.origin.clone();
+    if matches!(origin.from, From::File) && Path::new(&origin.at).is_absolute() {
+        let spot = Spot { at: origin.at.clone(), root: origin.folder.as_ref().map(|folder| folder.root.clone()) };
+        store::save(&store::kept_file(app, PLACES, topic, &source.id)?, &spot)?;
+        source.origin.inside = inside(app, topic, Path::new(&origin.at))?;
+        source.origin.at = file_name_of(Path::new(&origin.at));
+        if let Some(folder) = &mut source.origin.folder {
+            folder.root.clear();
+        }
+    }
+    let mut permits: HashMap<String, Permit> = HashMap::new();
+    for n in 0..source.pieces.len() {
+        let ais = std::mem::take(&mut source.pieces[n].allowed);
+        if !ais.is_empty() {
+            permits.insert(source.pieces[n].id.clone(), Permit::new(&source.seal(&source.pieces[n]), ais));
+        }
+    }
+    source.blocked = None;
+    store::save(&store::kept_file(app, CONSENT, topic, &source.id)?, &permits)?;
+    store::save(&source_file(app, topic, &source.id)?, source)?;
+    fill(app, topic, source)
+}
+
+/// 떼어 둔 것을 되돌린다. 작업 폴더에 적힌 경로는 믿지 않고 이름만 쓴다.
+fn fill(app: &AppHandle, topic: &str, source: &mut Source) -> Result<(), String> {
+    if matches!(source.origin.from, From::File) {
+        let spot: Option<Spot> = store::load_kept(&store::kept_file(app, PLACES, topic, &source.id)?)?;
+        let path = source.origin.folder.take().map(|folder| folder.path);
+        source.origin.at = file_name_of(Path::new(&source.origin.at));
+        source.origin.copied = source.origin.copied.take().map(|name| file_name_of(Path::new(&name))).filter(|name| !name.is_empty());
+        if let Some(inside) = &source.origin.inside {
+            let root = workspace::folder(app, topic)?.display().to_string();
+            source.origin.at = crate::folder::place(&root, inside).display().to_string();
+            source.origin.folder = Some(InFolder { root, path: inside.clone() });
+        } else if let Some(Spot { at, root }) = spot {
+            source.origin.at = at;
+            source.origin.folder = root.zip(path).map(|(root, path)| InFolder { root, path });
+        }
+    }
+    let permits: HashMap<String, Permit> = store::load_kept(&store::kept_file(app, CONSENT, topic, &source.id)?)?.unwrap_or_default();
+    for n in 0..source.pieces.len() {
+        let seal = source.seal(&source.pieces[n]);
+        source.pieces[n].allowed = permits.get(&source.pieces[n].id).map(|permit| permit.ais(&seal)).unwrap_or_default();
+    }
+    source.blocked = source.origin.blocked();
+    Ok(())
+}
+
+/// 작업 폴더 안에 있던 파일이면 그 폴더 기준의 상대 경로. `/`로 나눈다.
+fn inside(app: &AppHandle, topic: &str, path: &Path) -> Result<Option<String>, String> {
+    let real = |path: &Path| std::fs::canonicalize(path).map(|real| guard::plain(&real)).ok();
+    let (Some(root), Some(file)) = (real(&workspace::folder(app, topic)?), real(path)) else { return Ok(None) };
+    let names = file.strip_prefix(&root).ok().and_then(|rest| rest.iter().map(|name| name.to_str()).collect::<Option<Vec<_>>>());
+    Ok(names.map(|names| names.join("/")))
+}
+
+/// 원본을 작업 폴더에 복사한다. 이미 그 안에 있는 파일이면 복사하지 않는다. 한도는 읽을 때와 같다.
+fn copy_original(app: &AppHandle, topic: &str, source: &mut Source) -> Result<(), String> {
+    let at = PathBuf::from(&source.origin.at);
+    if !matches!(source.origin.from, From::File) || inside(app, topic, &at)?.is_some() {
+        return Ok(());
+    }
+    let extension = extension_of(&at);
+    let name = format!("{}-{}.{extension}", source.id, workspace::folder_name(&at.file_stem().unwrap_or_default().to_string_lossy()));
+    let bytes = read_file(&at, None).map_err(|e| format!("원본을 복사하지 못했습니다. {e}"))?;
+    store::save_bytes(&store::kept_dir(app, ORIGINALS, topic)?.join(&name), &bytes)?;
+    source.origin.copied = Some(name);
+    Ok(())
+}
+
+pub fn load(app: &AppHandle, topic: &str, id: &str) -> Result<Source, String> {
+    let mut source: Source = store::load_kept(&source_file(app, topic, id)?)?.ok_or("보관한 사본이 없습니다.")?;
+    fill(app, topic, &mut source)?;
+    Ok(source)
 }
 
 fn source_file(app: &AppHandle, topic: &str, id: &str) -> Result<PathBuf, String> {

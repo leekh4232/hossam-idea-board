@@ -66,7 +66,7 @@ pub enum Kind {
 }
 
 /// 가져온 대화에서 말한 쪽.
-#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Who {
     Me,

@@ -1,7 +1,7 @@
 //! 고른 글로 초안을 만들고, 사람이 고친 편집본을 보관한다.
 //!
 //! AI의 답은 절과 항목으로만 받는다. 마크다운은 화면(ui/make.js)이 짠다.
-//! 편집본 하나가 `drafts/<주제의 번호>/<편집본의 번호>.json` 하나다. 주제 파일과 따로 두는 까닭은 자료와 같다.
+//! 편집본 하나가 작업 폴더의 `idea-board/drafts/<편집본의 번호>.json` 하나다.
 
 use crate::ai::{self, tidy, Ai, Failure, Job, IMPORTED_PROMPT};
 use crate::evidence::{self, Budget, Passage};
@@ -24,7 +24,7 @@ pub const MAKING: Job = Job {
 };
 /// 한 번에 보낼 글의 양. 넘으면 앱이 덜어 내지 않고 사람이 줄이게 한다.
 const LIMIT: Budget = Budget { chars: 12000, pieces: 200 };
-const DRAFTS: &str = "drafts";
+pub const DRAFTS: &str = "drafts";
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

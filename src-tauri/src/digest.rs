@@ -2,7 +2,7 @@
 //!
 //! 할 일을 처음에 모두 정해 두고(steps) 한 번에 한 단계씩만 부른다. 끝난 단계는 바로 보관하므로
 //! 멈추거나 실패해도 남은 것부터 이어 갈 수 있다. 저절로 다시 부르지 않는다.
-//! 정리 하나가 `digests/<주제의 번호>/<대화의 번호>.json` 하나다.
+//! 정리 하나가 작업 폴더의 `idea-board/digests/<대화의 번호>.json` 하나다.
 
 use crate::ai::{self, tidy, Ai, Failure, Job, IMPORTED_PROMPT, TALK_MATERIAL};
 use crate::evidence::{self, Passage};

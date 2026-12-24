@@ -11,12 +11,14 @@ mod feedback;
 mod folder;
 mod guard;
 mod make;
+mod moving;
 mod past;
 mod read;
 mod slidev;
 mod source;
 mod store;
 mod usage;
+mod workspace;
 
 #[global_allocator]
 static MEMORY: read::Capped = read::Capped;
@@ -42,11 +44,27 @@ fn main() {
         .manage(source::Bundle::default())
         .manage(feedback::Feedback::default())
         .manage(deck::Planned::default())
+        .manage(workspace::Chosen::default())
         .invoke_handler(tauri::generate_handler![
             store::move_old_board,
-            store::list_topics,
-            store::load_topic,
-            store::save_topic,
+            workspace::list_topics,
+            workspace::find_topics,
+            workspace::pick_parent,
+            workspace::pick_workspace,
+            workspace::start_here,
+            workspace::open_here,
+            workspace::create_topic,
+            workspace::find_workspace,
+            workspace::forget_topic,
+            workspace::load_topic,
+            workspace::load_turns,
+            workspace::save_topic,
+            workspace::topic_changed,
+            workspace::drop_rescue,
+            workspace::save_typing,
+            moving::old_topics,
+            moving::copy_old_topic,
+            moving::save_as_old,
             store::load_settings,
             store::save_settings,
             ai::installed_ais,

@@ -9,7 +9,8 @@ use crate::guard;
 use crate::past::topic_terms;
 use crate::read::Reading;
 use crate::source::{self, apart, now_millis, Batch, Fresh, From, InFolder, Missed, Origin, Source};
-use crate::store::{self, Kept};
+use crate::store::{self, Kept, FOLDERS};
+use crate::workspace;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering as Order;
 use std::collections::{HashMap, VecDeque};
@@ -23,7 +24,6 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
-const FOLDERS: &str = "folders";
 /// 폴더를 훑는 한도. 재지 않고 정했다. 넘으면 거기까지만 보이고 알린다.
 const MAX_FILES: usize = 2000;
 const MAX_ENTRIES: usize = 100_000;
@@ -83,6 +83,7 @@ impl Folder {
             format: source::format_of(&at).unwrap_or_default().into(),
             at: at.display().to_string(),
             folder: Some(InFolder { root: self.root.clone(), path: file.path.clone() }),
+            ..Origin::default()
         }
     }
 }
@@ -131,7 +132,8 @@ pub fn walk(root: &Path) -> Result<Walk, String> {
                 return Ok(walk);
             }
             let name = entry.file_name();
-            if guard::excluded(&name).is_some() {
+            // 앱이 작업 폴더에 쓴 글은 자료로 되돌아오지 않게 한다.
+            if guard::excluded(&name).is_some() || name == workspace::INNER {
                 walk.excluded += 1;
                 continue;
             }
@@ -213,7 +215,7 @@ fn settle(folder: &mut Folder, walk: Walk) {
         ));
     }
     if walk.excluded > 0 {
-        folder.notes.push(format!("이름이 점(.)으로 시작하거나 node_modules인 {}개는 건너뛰었습니다.", walk.excluded));
+        folder.notes.push(format!("이름이 점(.)으로 시작하거나 node_modules, idea-board인 {}개는 건너뛰었습니다.", walk.excluded));
     }
     if walk.links > 0 {
         folder.notes.push(format!("다른 곳을 가리키는 링크 {}개는 따라가지 않았습니다.", walk.links));

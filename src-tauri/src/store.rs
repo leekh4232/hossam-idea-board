@@ -1,16 +1,20 @@
-//! 주제와 설정을 앱 데이터 폴더의 JSON으로 저장한다. 주제 하나가 파일 하나다.
+//! 주제와 설정의 형식, JSON 파일을 안전하게 읽고 쓰는 방법. 주제를 작업 폴더에 나눠 담는 일은 workspace.rs가 한다.
 
 use crate::ai::Ai;
 use crate::read::Who;
+use crate::workspace;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use std::cmp::Reverse;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 
-const TOPICS: &str = "topics";
+/// 앞 버전이 주제를 두던 자리. 지금은 작업 폴더로 복사할 때와 앞 버전 형식으로 저장할 때만 쓴다.
+pub const TOPICS: &str = "topics";
 const SETTINGS: &str = "settings.json";
 
 #[derive(Serialize, Deserialize)]
@@ -33,18 +37,19 @@ struct MapPlace {
 
 /// 가져온 대화에서 고른 글의 표시. 사람이 글을 고쳐도 남아, 과거의 AI 제안이 내 생각으로 바뀌지 않는다.
 #[derive(Serialize, Deserialize)]
-struct Imported {
+pub struct Imported {
     who: Who,
     /// 대화의 번호와 제목, 원문의 위치.
     chat: String,
     name: String,
     places: Vec<String>,
-    /// 보내도 된다고 사람이 확인한 AI.
+    /// 보내도 된다고 사람이 확인한 AI. 작업 폴더에는 적지 않고 이 컴퓨터에만 따로 둔다.
+    #[serde(default)]
     allowed: Vec<Ai>,
 }
 
 #[derive(Serialize, Deserialize)]
-struct Item {
+pub struct Item {
     id: String,
     text: String,
     pinned: bool,
@@ -55,7 +60,7 @@ struct Item {
 }
 
 #[derive(Serialize, Deserialize)]
-struct PendingItem {
+pub struct PendingItem {
     id: String,
     text: String,
     #[serde(default)]
@@ -65,7 +70,7 @@ struct PendingItem {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Group {
+pub struct Group {
     id: String,
     name: String,
     named_by: NamedBy,
@@ -117,7 +122,7 @@ pub struct Ask {
 
 /// 참고하기로 고른 지난 작업. 화면에 보인 글을 그대로 담아 그대로 보낸다.
 #[derive(Serialize, Deserialize)]
-struct PastWork {
+pub struct PastWork {
     id: String,
     title: String,
     from: String,
@@ -127,77 +132,123 @@ struct PastWork {
 }
 
 #[derive(Serialize, Deserialize)]
-struct TurnNote {
+pub struct TurnNote {
     id: String,
     text: String,
     group: String,
 }
 
 #[derive(Serialize, Deserialize)]
-struct Turn {
-    id: String,
-    ask: Ask,
-    answer: String,
-    done: bool,
-    notes: Vec<TurnNote>,
+pub struct Turn {
+    pub id: String,
+    pub ask: Ask,
+    pub answer: String,
+    pub done: bool,
+    pub notes: Vec<TurnNote>,
 }
 
 #[derive(Serialize, Deserialize)]
-struct Talk {
-    topic: String,
-    skipped: Vec<String>,
+pub struct Talk {
+    pub topic: String,
+    pub skipped: Vec<String>,
     /// 자료를 근거로 한 것이라, 그 자료를 보내는 동안만 AI에 알려 줄 넘긴 질문.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    skipped_sourced: Vec<Choice>,
-    turns: Vec<Turn>,
-    now: Option<Ask>,
+    pub skipped_sourced: Vec<Choice>,
+    pub turns: Vec<Turn>,
+    pub now: Option<Ask>,
     #[serde(default)]
-    past: Vec<PastWork>,
+    pub past: Vec<PastWork>,
     #[serde(default)]
-    queue: Vec<Ask>,
+    pub queue: Vec<Ask>,
 }
 
 /// 기본값이 있는 칸은 첫 앱의 board.json에 없던 것이다.
 #[derive(Serialize, Deserialize)]
 pub struct Topic {
-    title: String,
-    skin: String,
-    groups: Vec<Group>,
-    pending: Vec<PendingItem>,
+    pub title: String,
+    pub skin: String,
+    pub groups: Vec<Group>,
+    pub pending: Vec<PendingItem>,
     #[serde(default)]
-    calls: u32,
+    pub calls: u32,
     #[serde(default)]
-    draft: String,
+    pub draft: String,
     #[serde(default)]
-    talk: Option<Talk>,
+    pub talk: Option<Talk>,
 }
 
 impl Topic {
-    fn text(&self) -> String {
+    pub fn blank(title: &str) -> Self {
+        Topic { title: title.into(), skin: "studio".into(), groups: Vec::new(), pending: Vec::new(), calls: 0, draft: String::new(), talk: None }
+    }
+
+    /// 목록에서 찾을 때 볼 글. 제목, 그룹 이름, 글, 대화의 질문과 답이다.
+    pub fn text(&self) -> String {
         let groups = self.groups.iter().flat_map(|group| {
             [&group.name].into_iter().chain(group.items.iter().map(|item| &item.text))
         });
         let turns = self.talk.iter().flat_map(|talk| &talk.turns);
         let said = turns.flat_map(|turn| [&turn.ask.question, &turn.answer]);
-        let texts = groups.chain(self.pending.iter().map(|item| &item.text)).chain(said);
+        let texts = [&self.title].into_iter().chain(groups).chain(self.pending.iter().map(|item| &item.text)).chain(said);
         texts.map(String::as_str).collect::<Vec<_>>().join("\n")
+    }
+
+    fn imported(&mut self) -> impl Iterator<Item = (&String, &String, &mut Imported)> {
+        let items = self.groups.iter_mut().flat_map(|group| &mut group.items).map(|item| (&item.id, &item.text, &mut item.imported));
+        let pending = self.pending.iter_mut().map(|item| (&item.id, &item.text, &mut item.imported));
+        items.chain(pending).filter_map(|(id, text, imported)| Some((id, text, imported.as_mut()?)))
+    }
+
+    /// 가져온 글을 보내도 된다는 확인을 떼어 낸다.
+    pub fn take_permits(&mut self) -> HashMap<String, Permit> {
+        let taken = self.imported().map(|(id, text, imported)| {
+            let ais = std::mem::take(&mut imported.allowed);
+            (id.clone(), Permit::new(&imported.parts(text), ais))
+        });
+        taken.filter(|(_, permit)| !permit.ais.is_empty()).collect()
+    }
+
+    /// 떼어 둔 확인을 되돌린다. 확인한 뒤에 글이 바깥에서 바뀌었으면 되돌리지 않는다.
+    pub fn give_permits(&mut self, permits: &HashMap<String, Permit>) {
+        for (id, text, imported) in self.imported() {
+            imported.allowed = permits.get(id).map(|permit| permit.ais(&imported.parts(text))).unwrap_or_default();
+        }
     }
 }
 
-#[derive(Serialize)]
-struct Summary {
-    id: String,
-    title: String,
-    answers: usize,
-    modified: u64,
-    /// 목록에서 찾을 때 쓸 그룹 이름, 글, 대화의 질문과 답.
-    text: String,
+impl Imported {
+    fn parts(&self, text: &str) -> Vec<String> {
+        let who = format!("{:?}", self.who);
+        [text.to_string(), who, self.chat.clone(), self.name.clone()].into_iter().chain(self.places.clone()).collect()
+    }
 }
 
-#[derive(Serialize)]
-pub struct TopicList {
-    topics: Vec<Summary>,
-    problems: Vec<String>,
+/// 이 글을 이 AI로 보내도 된다고 사람이 확인한 기록. 글은 해시로만 적는다.
+/// 작업 폴더는 남이 준 것일 수도 있어, 확인은 그 안에 두지 않고 앱 데이터 폴더에 둔다.
+#[derive(Serialize, Deserialize)]
+pub struct Permit {
+    hash: String,
+    ais: Vec<Ai>,
+}
+
+impl Permit {
+    pub fn new(parts: &[String], ais: Vec<Ai>) -> Self {
+        Permit { hash: hash_parts(parts), ais }
+    }
+
+    /// 확인한 그대로일 때만 그 AI들을 준다.
+    pub fn ais(&self, parts: &[String]) -> Vec<Ai> {
+        if self.hash == hash_parts(parts) { self.ais.clone() } else { Vec::new() }
+    }
+}
+
+/// 조각의 경계가 다르면 다른 값이 되도록 길이도 함께 넣는다.
+fn hash_parts(parts: &[String]) -> String {
+    hash(parts.iter().flat_map(|part| [part.len().to_string(), ":".into(), part.clone()]).collect::<String>().as_bytes())
+}
+
+pub fn hash(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 #[derive(Serialize, Deserialize)]
@@ -255,49 +306,6 @@ pub fn move_old_board(app: AppHandle) -> Result<Option<String>, String> {
 }
 
 #[tauri::command(async)]
-pub fn list_topics(app: AppHandle) -> Result<TopicList, String> {
-    let mut list = TopicList { topics: Vec::new(), problems: Vec::new() };
-    let dir = data_file(&app, TOPICS)?;
-    let entries = match fs::read_dir(&dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(list),
-        Err(e) => return Err(format!("{}: {e}", dir.display())),
-    };
-    for path in entries.flatten().map(|entry| entry.path()) {
-        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
-        let Some(id) = name.strip_suffix(".json").filter(|id| is_id(id)) else { continue };
-        match load::<Topic>(&path) {
-            Ok(Loaded { data: Some(topic), .. }) => list.topics.push(Summary {
-                id: id.to_string(),
-                text: topic.text(),
-                title: topic.title,
-                answers: topic.talk.map_or(0, |talk| talk.turns.len()),
-                modified: modified_millis(&path).unwrap_or_default(),
-            }),
-            Ok(Loaded { kept, .. }) => list.problems.extend(kept.map(unreadable)),
-            Err(e) => list.problems.push(format!("주제를 열지 못했습니다. {e}")),
-        }
-    }
-    list.topics.sort_by_key(|topic| Reverse(topic.modified));
-    Ok(list)
-}
-
-#[tauri::command(async)]
-pub fn load_topic(app: AppHandle, id: String) -> Result<Topic, String> {
-    let path = topic_file(&app, &id)?;
-    let Loaded { data, kept } = load(&path)?;
-    data.ok_or_else(|| match kept {
-        Some(kept) => unreadable(kept),
-        None => format!("주제 파일이 없습니다. {}", path.display()),
-    })
-}
-
-#[tauri::command(async)]
-pub fn save_topic(app: AppHandle, id: String, topic: Topic) -> Result<(), String> {
-    save(&topic_file(&app, &id)?, &topic)
-}
-
-#[tauri::command(async)]
 pub fn load_settings(app: AppHandle) -> Result<Loaded<Settings>, String> {
     load(&data_file(&app, SETTINGS)?)
 }
@@ -312,7 +320,8 @@ pub fn data_file(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
     Ok(dir.join(name))
 }
 
-fn topic_file(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
+/// 앞 버전 형식의 주제 파일.
+pub fn topic_file(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
     if !is_id(id) {
         return Err(format!("주제 번호가 올바르지 않습니다. {id}"));
     }
@@ -324,11 +333,7 @@ pub fn is_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
-fn unreadable(kept: String) -> String {
-    format!("주제 하나를 읽을 수 없어 따로 보존했습니다. {kept}")
-}
-
-fn modified_millis(path: &Path) -> std::io::Result<u64> {
+pub fn modified_millis(path: &Path) -> std::io::Result<u64> {
     let modified = fs::metadata(path)?.modified()?;
     Ok(modified.duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64)
 }
@@ -363,20 +368,40 @@ fn keep_aside(path: &Path) -> std::io::Result<PathBuf> {
 
 /// 임시 파일에 다 쓴 뒤 바꿔치기해, 쓰다가 꺼져도 이전 파일이 온전히 남는다.
 pub fn save(path: &Path, data: &impl Serialize) -> Result<(), String> {
+    save_bytes(path, &serde_json::to_vec_pretty(data).map_err(|e| e.to_string())?)
+}
+
+pub fn save_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let write = || -> std::io::Result<()> {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
-        let temp = path.with_extension("json.tmp");
+        let mut temp = path.as_os_str().to_owned();
+        temp.push(".tmp");
         let mut file = File::create(&temp)?;
-        file.write_all(&serde_json::to_vec_pretty(data)?)?;
+        file.write_all(bytes)?;
         file.sync_all()?;
         fs::rename(&temp, path)
     };
-    write().map_err(|e| format!("{}: {e}", path.display()))
+    // 동기화 프로그램이나 백신이 파일을 잠깐 잡고 있을 수 있어 1초 안에서 다시 쓴다.
+    let mut written = write();
+    for _ in 0..4 {
+        if written.is_ok() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(200));
+        written = write();
+    }
+    written.map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/* ---------- 주제마다 따로 두는 것(자료의 사본, 편집본) ---------- */
+/* ---------- 주제마다 따로 두는 것 ---------- */
+
+/// 작업 폴더가 아니라 이 컴퓨터의 앱 데이터 폴더에 두는 것. 절대 경로와 보내도 된다는 확인, 등록하기 전의 글이다.
+pub const FOLDERS: &str = "folders";
+pub const CONSENT: &str = "consent";
+pub const PLACES: &str = "places";
+pub const TYPING: &str = "typing";
 
 #[derive(Serialize)]
 pub struct Kept<T> {
@@ -388,7 +413,10 @@ pub fn kept_dir(app: &AppHandle, folder: &str, topic: &str) -> Result<PathBuf, S
     if !is_id(topic) {
         return Err(format!("주제 번호가 올바르지 않습니다. {topic}"));
     }
-    Ok(data_file(app, folder)?.join(topic))
+    if [FOLDERS, CONSENT, PLACES, TYPING].contains(&folder) {
+        return Ok(data_file(app, folder)?.join(topic));
+    }
+    Ok(workspace::inner(app, topic)?.join(folder))
 }
 
 pub fn kept_file(app: &AppHandle, folder: &str, topic: &str, id: &str) -> Result<PathBuf, String> {

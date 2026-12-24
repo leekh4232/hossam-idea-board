@@ -59,7 +59,7 @@ struct RawMemory {
 }
 
 fn memory_file(app: &AppHandle, topic: &str) -> Result<PathBuf, String> {
-    Ok(workspace::inner(app, topic)?.join("memory.json"))
+    Ok(workspace::inner(app, topic)?.join(workspace::MEMORY))
 }
 
 /// 답까지 끝난 문답.

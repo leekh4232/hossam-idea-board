@@ -4,6 +4,7 @@
 //! 보내도 된다는 확인, 이 컴퓨터의 절대 경로, 등록하기 전의 글은 앱 데이터 폴더에만 둔다(store.rs의 kept_dir).
 //! 경로는 화면이 정하지 못한다. 사람이 운영체제의 창에서 고른 것과 여기에 적어 둔 것만 쓴다.
 
+use crate::readable;
 use crate::source::{apart, now_millis};
 use crate::store::{self, load_kept, Kept, Loaded, Talk, Topic, Turn, CONSENT, TYPING};
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,8 @@ const FORMAT: u64 = 1;
 const MARK: &str = "workspace.json";
 const TOPIC: &str = "topic.json";
 const TURNS: &str = "turns";
+/// memory.rs가 쓴다.
+pub const MEMORY: &str = "memory.json";
 const PARTS: [&str; 5] = [TURNS, "sources", "originals", "digests", "drafts"];
 const REGISTRY: &str = "workspaces.json";
 const RESCUE: &str = "rescue";
@@ -130,7 +133,7 @@ fn look(folder: &Path) -> Result<Look, String> {
     }
     // 링크를 따라 폴더 밖에 쓰거나 밖의 파일을 읽지 않는다.
     let linked = |name: &&str| fs::symlink_metadata(inner.join(name)).is_ok_and(|meta| meta.is_symlink());
-    if PARTS.iter().chain(&[MARK, TOPIC]).any(|name| linked(&name)) {
+    if PARTS.iter().chain(&[MARK, TOPIC, MEMORY]).any(|name| linked(&name)) {
         return Ok(Look::Foreign);
     }
     let bytes = match fs::read(inner.join(MARK)) {
@@ -704,6 +707,7 @@ fn write_topic(app: &AppHandle, id: &str, topic: &Topic, force: bool) -> Result<
     drop(all);
     registry(app, |known| note(known, id, &topic.title, names.len(), &path))?;
     store::remove_kept(&rescue_file(app, id)?)?;
+    readable::later(app, id);
     Ok(Saved::Ok)
 }
 

@@ -60,7 +60,10 @@ async function makeDraft({ passages, undecided, groups, board }) {
 // 앞의 저장이 끝난 뒤 저장한다. 고치는 동안에는 입력이 멈추면 저장한다.
 let draftSaving = Promise.resolve(), waiting = null;
 function keepDraft(topic, draft) {
-  draftSaving = draftSaving.then(() => invoke('save_draft', { topic, draft })).catch(e => say(`편집본을 저장하지 못했습니다. ${e}`, 15000));
+  draftSaving = draftSaving.then(() => invoke('save_draft', { topic, draft })).then(({ seen, aside }) => {
+    draft.seen = seen;
+    if (aside) say(`앱 밖에서 고친 편집본을 「idea-board/drafts/${aside}」로 남기고, 화면의 글을 저장했습니다`, 15000);
+  }).catch(e => say(`편집본을 저장하지 못했습니다. ${e}`, 15000));
   return draftSaving;
 }
 function keepSoon(draft) {
@@ -267,7 +270,7 @@ function draftPanel() {
     button('btn', 'MD로 저장', () => saveDraftAs(draft, panel.marks)), only, button('btn', '목록으로', toMaking));
   foot.append(row);
   return [
-    make('p', '', `${MAKES[draft.kind].name}, ${draft.ai}가 ${dayTime(draft.made_at)}에 만듦. 고치는 대로 이 컴퓨터에 보관합니다.`), stale,
+    make('p', '', `${MAKES[draft.kind].name}, ${draft.ai}가 ${dayTime(draft.made_at)}에 만듦. 고치는 대로 작업 폴더에 MD 파일로 보관합니다.`), stale,
     ...(isDeck ? [make('p', 'warn', '앱은 원본 slides.md를 고치지 않습니다. 복사해 마지막 슬라이드 뒤에 직접 붙이거나 새 파일로 저장해 불러오세요.')] : []),
     ...(panel.changed.length ? [make('p', 'warn', `앱이 바꾼 것\n${panel.changed.join('\n')}`)] : []), text,
     ...(isDeck ? [make('h3', 'part', '슬라이드별 미리보기'), make('p', '', '실제 모양이 아니라 장마다 나눈 글입니다. 컴포넌트와 그림도 글자로만 보입니다.'), slides] : []),

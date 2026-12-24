@@ -1,7 +1,8 @@
 //! 고른 글로 초안을 만들고, 사람이 고친 편집본을 보관한다.
 //!
 //! AI의 답은 절과 항목으로만 받는다. 마크다운은 화면(ui/make.js)이 짠다.
-//! 편집본 하나가 작업 폴더의 `idea-board/drafts/<편집본의 번호>.json` 하나다.
+//! 편집본 하나가 작업 폴더의 `idea-board/drafts/<편집본의 번호>.json`과, 글만 든 같은 이름의 `.md`다.
+//! 글은 바깥에서 고칠 수 있다. 앱이 읽은 뒤에 바뀌었으면 덮어쓰지 않고 이름을 바꿔 남긴다.
 
 use crate::ai::{self, tidy, Ai, Failure, Job, IMPORTED_PROMPT};
 use crate::evidence::{self, Budget, Passage};
@@ -10,6 +11,8 @@ use crate::source;
 use crate::store::{self, Kept};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::fs;
+use std::path::Path;
 use std::time::Duration;
 use tauri::AppHandle;
 
@@ -75,13 +78,17 @@ pub struct Made {
 
 #[derive(Serialize, Deserialize)]
 pub struct Draft {
-    id: String,
+    pub id: String,
     kind: Kind,
     title: String,
     made_at: u64,
     ai: Ai,
     /// 사람이 고친 글. 근거의 번호는 sent의 차례(1부터)다.
+    /// 앞 버전에서 옮겨 온 것이 아니면 JSON에는 비워 두고 `.md`에 적는다.
     text: String,
+    /// 앱이 마지막으로 읽거나 쓴 `.md`의 해시. 화면이 그대로 돌려준다.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    seen: String,
     sent: Vec<Passage>,
     /// 만들 때 고른 그룹과 그 내용. 그 뒤로 보드가 바뀌었는지 보는 데만 쓴다.
     groups: Vec<String>,
@@ -150,15 +157,67 @@ fn tidy_items(items: &mut Vec<Item>, count: usize, sent: &[Passage]) {
 
 #[tauri::command(async)]
 pub fn list_drafts(app: AppHandle, topic: String) -> Result<Kept<Draft>, String> {
-    store::list_kept(&store::kept_dir(&app, DRAFTS, &topic)?)
+    let dir = store::kept_dir(&app, DRAFTS, &topic)?;
+    let Kept { items, mut problems } = store::list_kept::<Draft>(&dir)?;
+    let mut drafts = Vec::new();
+    for mut draft in items {
+        match read_text(&dir.join(format!("{}.md", draft.id))) {
+            Ok(Some(text)) => {
+                draft.seen = store::hash(text.as_bytes());
+                draft.text = text;
+            }
+            Ok(None) if draft.text.is_empty() => problems.push(format!("편집본 「{}」의 글 파일이 없습니다.", draft.title)),
+            Ok(None) => {}
+            Err(why) => {
+                problems.push(why);
+                continue;
+            }
+        }
+        drafts.push(draft);
+    }
+    Ok(Kept { items: drafts, problems })
+}
+
+/// 없으면 None이다. 폴더 밖을 가리키는 링크는 읽지 않는다.
+fn read_text(path: &Path) -> Result<Option<String>, String> {
+    match fs::symlink_metadata(path) {
+        Err(_) => Ok(None),
+        Ok(meta) if !meta.is_file() => Err(format!("편집본의 글 파일이 링크나 폴더라 읽지 않았습니다. {}", path.display())),
+        Ok(_) => fs::read_to_string(path).map(Some).map_err(|e| format!("편집본의 글을 읽지 못했습니다. {}: {e}", path.display())),
+    }
+}
+
+/// 저장한 글의 해시와, 바깥에서 고친 것을 따로 남겼으면 그 이름.
+#[derive(Serialize)]
+pub struct SavedDraft {
+    seen: String,
+    aside: Option<String>,
 }
 
 #[tauri::command(async)]
-pub fn save_draft(app: AppHandle, topic: String, draft: Draft) -> Result<(), String> {
-    store::save(&store::kept_file(&app, DRAFTS, &topic, &draft.id)?, &draft)
+pub fn save_draft(app: AppHandle, topic: String, mut draft: Draft) -> Result<SavedDraft, String> {
+    let file = store::kept_file(&app, DRAFTS, &topic, &draft.id)?;
+    let path = file.with_extension("md");
+    let text = std::mem::take(&mut draft.text);
+    let seen = store::hash(text.as_bytes());
+    let now = read_text(&path)?.map(|now| store::hash(now.as_bytes()));
+    let mut aside = None;
+    if now.as_ref().is_some_and(|now| *now != seen && *now != draft.seen) {
+        let name = format!("{}-직접 고친 것-{}.md", draft.id, source::now_millis());
+        fs::rename(&path, path.with_file_name(&name)).map_err(|e| format!("{}: {e}", path.display()))?;
+        aside = Some(name);
+    }
+    if aside.is_some() || now.as_ref() != Some(&seen) {
+        store::save_bytes(&path, text.as_bytes())?;
+    }
+    draft.seen.clear();
+    store::save(&file, &draft)?;
+    Ok(SavedDraft { seen, aside })
 }
 
 #[tauri::command(async)]
 pub fn delete_draft(app: AppHandle, topic: String, id: String) -> Result<(), String> {
-    store::remove_kept(&store::kept_file(&app, DRAFTS, &topic, &id)?)
+    let file = store::kept_file(&app, DRAFTS, &topic, &id)?;
+    store::remove_kept(&file)?;
+    store::remove_kept(&file.with_extension("md"))
 }

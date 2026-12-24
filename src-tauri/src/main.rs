@@ -15,6 +15,7 @@ mod memory;
 mod moving;
 mod past;
 mod read;
+mod readable;
 mod slidev;
 mod source;
 mod store;
@@ -125,8 +126,9 @@ fn main() {
         ])
         .build(tauri::generate_context!())
         .expect("앱을 시작하지 못함")
-        .run(|_, event| {
+        .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
+                readable::flush(app);
                 ai::stop_all();
             }
         });

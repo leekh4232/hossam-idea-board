@@ -4,7 +4,7 @@
 //! 중간에 꺼지면 마치지 않은 주제부터 같은 폴더에 다시 하므로 같은 대화가 두 번 생기지 않는다.
 
 use crate::digest::DIGESTS;
-use crate::make::DRAFTS;
+use crate::make::{self, DRAFTS};
 use crate::source::{self, Source, SOURCES};
 use crate::store::{self, load_kept, Loaded, Topic, CONSENT, FOLDERS, TOPICS, TYPING};
 use crate::workspace;
@@ -139,7 +139,11 @@ pub fn save_as_old(app: AppHandle, id: String) -> Result<(), String> {
         source.blocked = None;
         store::save(&old_dir(&app, SOURCES, &new)?.join(format!("{}.json", source.id)), &source)?;
     }
-    for folder in [DIGESTS, DRAFTS, FOLDERS] {
+    // 앞 버전은 편집본의 글을 JSON에서 읽는다.
+    for draft in make::list_drafts(app.clone(), id.clone())?.items {
+        store::save(&old_dir(&app, DRAFTS, &new)?.join(format!("{}.json", draft.id)), &draft)?;
+    }
+    for folder in [DIGESTS, FOLDERS] {
         copy_files(&store::kept_dir(&app, folder, &id)?, &old_dir(&app, folder, &new)?)?;
     }
     let path = store::topic_file(&app, &new)?;

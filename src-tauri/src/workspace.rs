@@ -5,7 +5,7 @@
 //! 경로는 화면이 정하지 못한다. 사람이 운영체제의 창에서 고른 것과 여기에 적어 둔 것만 쓴다.
 
 use crate::source::{apart, now_millis};
-use crate::store::{self, load_kept, Loaded, Talk, Topic, Turn, CONSENT, TYPING};
+use crate::store::{self, load_kept, Kept, Loaded, Talk, Topic, Turn, CONSENT, TYPING};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::cmp::Reverse;
@@ -741,6 +741,15 @@ pub fn save_typing(app: AppHandle, topic: String, id: String, data: Option<Value
         Some(data) => store::save(&path, &data),
         None => store::remove_kept(&path),
     }
+}
+
+/// 등록하지 않고 남겨 둔 붙여 넣은 글. 보내지 않은 답은 뺀다.
+#[tauri::command(async)]
+pub fn load_pastes(app: AppHandle, topic: String) -> Result<Kept<Value>, String> {
+    let dir = store::kept_dir(&app, TYPING, &topic)?;
+    let mut kept: Kept<Value> = store::list_kept(&dir)?;
+    kept.items.retain(|item| item.get("id").is_some_and(|id| id != ANSWER));
+    Ok(kept)
 }
 
 /// 임시 폴더에 만든 파일만 쓴다.

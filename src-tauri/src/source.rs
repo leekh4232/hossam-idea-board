@@ -7,9 +7,9 @@
 use crate::ai::Ai;
 use crate::chat::{Head, Listing, Service, Wanted};
 use crate::digest::DIGESTS;
-use crate::evidence::Passage;
+use crate::evidence::{self, Budget, Passage};
 use crate::guard;
-use crate::past::hide_secrets;
+use crate::past::{hide_secrets, topic_terms};
 use crate::read::{self, Kind, Reading, Who};
 use crate::store::{self, Kept, Permit, CONSENT, PLACES};
 use crate::workspace;
@@ -147,6 +147,9 @@ pub struct Source {
     /// 고르지 않은 조각을 빼고 준 것이면 true다. 이대로 저장하면 나머지가 사라지므로 받지 않는다.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     partial: bool,
+    /// 방금 고른 낱개 파일이라 원본을 작업 폴더에 복사할 수 있으면 그 크기. 복사할지 물을 때만 쓴다.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    copyable: Option<u64>,
 }
 
 impl Source {
@@ -236,13 +239,19 @@ pub async fn pick_source(
 ) -> Result<Option<Batch<Source>>, String> {
     let dialog = window.dialog().file().set_parent(&window).set_title("자료 고르기").add_filter("읽을 수 있는 파일", &EXTENSIONS);
     let Some(choices) = apart(move || Ok(dialog.blocking_pick_files())).await? else { return Ok(None) };
+    let root = real(&workspace::folder(&app, &topic)?);
     let mut have = apart(move || kept_files(app, topic)).await?;
     let mut batch = Batch::new();
     for choice in choices {
         let path = choice.into_path().map_err(|e| e.to_string())?;
         let name = file_name_of(&path);
         match add_file(&fresh, &path, &mut have).await {
-            Ok(Some(source)) => batch.added.push(source),
+            Ok(Some((mut source, size))) => {
+                // 이미 작업 폴더 안에 있는 파일은 복사하지 않는다.
+                let inside = root.as_ref().zip(real(&path)).is_some_and(|(root, file)| file.starts_with(root));
+                source.copyable = (!inside).then_some(size);
+                batch.added.push(source);
+            }
             Ok(None) => batch.known.push(name),
             Err(why) => batch.missed.push(Missed { name, why }),
         }
@@ -265,17 +274,17 @@ fn kept_files(app: AppHandle, topic: String) -> Result<Have, String> {
     })
 }
 
-/// 이미 보관한 파일이거나, 자리가 달라도 내용이 같으면 None이다.
-async fn add_file(fresh: &State<'_, Fresh>, path: &Path, have: &mut Have) -> Result<Option<Source>, String> {
+/// 읽은 자료와 원본의 크기. 이미 보관한 파일이거나, 자리가 달라도 내용이 같으면 None이다.
+async fn add_file(fresh: &State<'_, Fresh>, path: &Path, have: &mut Have) -> Result<Option<(Source, u64)>, String> {
     let format = format_of(path).ok_or("MD, TXT, ipynb, PDF, docx 파일만 읽습니다.")?;
     let at = guard::plain(&guard::resolve(path)?);
     let file = at.clone();
-    let hash = apart(move || Ok(store::hash(&read_file(&file, None)?))).await?;
+    let (hash, size) = apart(move || read_file(&file, None).map(|bytes| (store::hash(&bytes), bytes.len() as u64))).await?;
     if !have.files.insert(at.clone()) || !have.hashes.insert(hash.clone()) {
         return Ok(None);
     }
     let origin = Origin { from: From::File, format: format.into(), at: at.display().to_string(), hash: Some(hash), ..Origin::default() };
-    add(fresh.clone(), origin, file_name_of(path), None, None).await.map(Some)
+    add(fresh.clone(), origin, file_name_of(path), None, None).await.map(|source| Some((source, size)))
 }
 
 /// 묶음이면 대화의 목록을, MD나 TXT이면 읽은 대화를 준다.
@@ -469,6 +478,30 @@ pub fn allow_sources(app: AppHandle, topic: String, ai: Ai, seen: Vec<Seen>) -> 
     Ok(sources.into_iter().map(Source::brief).collect())
 }
 
+/// 관련된 발췌로 한 번에 보일 개수.
+const RELATED: Budget = Budget { chars: usize::MAX, pieces: 60 };
+
+/// 참조하는 모든 자료에서 about과 낱말이 겹치는 조각의 번호. 자료의 번호마다 담는다. AI를 부르지 않고, 고르지도 않는다.
+#[tauri::command(async)]
+pub fn related_pieces(app: AppHandle, topic: String, about: String) -> Result<HashMap<String, Vec<String>>, String> {
+    if topic_terms(&about).is_empty() {
+        return Err("찾을 낱말을 두 글자 이상으로 적어 주세요.".into());
+    }
+    let (mut passages, mut ids) = (Vec::new(), Vec::new());
+    let sources = all_sources(&app, &topic)?.items;
+    for source in sources.iter().filter(|source| source.using && source.chat.is_none() && source.blocked.is_none()) {
+        for piece in &source.pieces {
+            passages.push(source.passage(piece));
+            ids.push(&piece.id);
+        }
+    }
+    let mut found: HashMap<String, Vec<String>> = HashMap::new();
+    for n in evidence::related(&passages, &[(&about, 1.0)], &RELATED) {
+        found.entry(passages[n].source.clone()).or_default().push(ids[n].clone());
+    }
+    Ok(found)
+}
+
 /// 자료 가운데 이 AI로 보내도 된다고 확인한 발췌. 가져온 대화는 넣지 않는다. 부를 때마다 사본을 다시 읽고 원본의 자리도 다시 보아, 참조 중단과 삭제가 바로 듣는다.
 pub fn allowed(app: &AppHandle, topic: &str, ai: Ai) -> Result<Vec<Passage>, String> {
     let Kept { items: sources, problems } = all_sources(app, topic)?;
@@ -547,7 +580,7 @@ pub fn new_source(fresh: &Fresh, origin: Origin, name: &str, reading: Reading, c
     });
     let pieces: Vec<Excerpt> = pieces.collect();
     let total = pieces.len();
-    Source { id, origin, alias: name_for(name), using: true, read_at, notes, pieces, chat, blocked: None, total, partial: false }
+    Source { id, origin, alias: name_for(name), using: true, read_at, notes, pieces, chat, blocked: None, total, partial: false, copyable: None }
 }
 
 pub fn read_origin(origin: &Origin, text: Option<String>) -> Result<Reading, String> {
@@ -634,9 +667,13 @@ fn fill(app: &AppHandle, topic: &str, source: &mut Source) -> Result<(), String>
     Ok(())
 }
 
+/// 링크를 푼 자리. 없으면 None이다.
+fn real(path: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(path).map(|real| guard::plain(&real)).ok()
+}
+
 /// 작업 폴더 안에 있던 파일이면 그 폴더 기준의 상대 경로. `/`로 나눈다.
 fn inside(app: &AppHandle, topic: &str, path: &Path) -> Result<Option<String>, String> {
-    let real = |path: &Path| std::fs::canonicalize(path).map(|real| guard::plain(&real)).ok();
     let (Some(root), Some(file)) = (real(&workspace::folder(app, topic)?), real(path)) else { return Ok(None) };
     let names = file.strip_prefix(&root).ok().and_then(|rest| rest.iter().map(|name| name.to_str()).collect::<Option<Vec<_>>>());
     Ok(names.map(|names| names.join("/")))

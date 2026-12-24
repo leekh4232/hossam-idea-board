@@ -62,6 +62,7 @@ fn main() {
             workspace::topic_changed,
             workspace::drop_rescue,
             workspace::save_typing,
+            workspace::load_pastes,
             moving::old_topics,
             moving::copy_old_topic,
             moving::save_as_old,
@@ -115,6 +116,7 @@ fn main() {
             source::delete_source,
             source::hide_in,
             source::allow_sources,
+            source::related_pieces,
             usage::read_usage,
         ])
         .build(tauri::generate_context!())

@@ -8,6 +8,15 @@
 
 지금 버전은 0.0.6이며, 버전마다의 파일과 바뀐 점은 [릴리스](https://github.com/leekh4232/hossam-idea-board/releases)에 있음. 보완할 점은 [GitHub 이슈](https://github.com/leekh4232/hossam-idea-board/issues)로 받음. 자세한 규칙과 만드는 순서는 [설계 문서](DESIGN.md)에 있음
 
+## Homebrew로 설치
+
+맥에서는 [Homebrew](https://brew.sh/)로도 설치할 수 있음. 서명이 없는 앱이라 처음 열기 전에 둘째 명령을 한 번 실행함. 이 명령은 macOS의 확인 절차를 건너뛰므로 믿을 수 있을 때만 씀
+
+```sh
+brew install --cask leekh4232/tap/hossam-idea-board
+xattr -dr com.apple.quarantine "/Applications/Hossam Idea Board.app"
+```
+
 ## 필요한 것
 
 - 맥: Apple 실리콘과 macOS 13.3 이상

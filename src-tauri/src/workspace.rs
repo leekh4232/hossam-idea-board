@@ -528,6 +528,11 @@ impl Known {
     fn of(inner: &Path, names: &[String]) -> Self {
         Known { topic: seen_of(&inner.join(TOPIC)), turns: names.iter().map(|name| (name.clone(), seen_of(&inner.join(TURNS).join(name)))).collect() }
     }
+
+    /// 읽을 수 없어 이름을 바꾼 문답을 바깥에서 바뀐 것으로 보지 않게 한다.
+    fn forget(&mut self, lost: &[String]) {
+        self.turns.retain(|name, _| !lost.contains(name));
+    }
 }
 
 #[derive(Clone, Default)]
@@ -807,9 +812,8 @@ pub fn load_turns(app: AppHandle, id: String, before: String, all: bool) -> Resu
     if lost.is_empty() {
         return Ok(Page { turns, earlier });
     }
-    // 이름을 바꾼 것을 바깥에서 바뀐 것으로 보지 않게 한다.
     if let Some(known) = KNOWN.lock().unwrap().as_mut().and_then(|known| known.get_mut(&id)) {
-        known.turns.retain(|name, _| !lost.contains(name));
+        known.forget(&lost);
     }
     Err(format!("읽을 수 없는 문답 {}개를 따로 보존했습니다. 나머지는 다시 누르면 보입니다. {}", lost.len(), lost.join(", ")))
 }
@@ -1070,7 +1074,16 @@ mod tests {
         fs::write(inner.join(TURNS).join("000002-t2.json"), "").unwrap();
         let (topic, names) = open_whole(&inner, "").unwrap();
         let told = notices(&inner, &names).unwrap().join(" ");
+        // 앞의 문답 더 보기에서 찾은 때.
+        let mut known = Known::of(&inner, &names);
+        fs::write(inner.join(TURNS).join("000001-t1.json"), "").unwrap();
+        known.turns.insert("000001-t1.json".into(), seen_of(&inner.join(TURNS).join("000001-t1.json")));
+        let (_, lost) = take_turns(&inner, &names).unwrap();
+        let before = changed_outside(&inner, &known);
+        known.forget(&lost);
+        let after = changed_outside(&inner, &known);
         fs::remove_dir_all(&folder).unwrap();
+        assert_eq!((lost.len(), before, after), (1, Ok(true), Ok(false)));
         assert_eq!((turns_in(&topic), names.len()), (vec!["t1", "t3"], 2));
         assert!(told.contains("000002-t2.unreadable-"), "{told}");
     }

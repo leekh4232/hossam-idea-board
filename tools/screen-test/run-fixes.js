@@ -27,6 +27,14 @@ const SCENES = {
     await gate.getByText('대화 목록을 읽을 수 없어', { exact: false }).waitFor();
     check('알림이 폴더 화면 안에 있음', await page.evaluate(() => gate.open && gate.textContent.includes('대화 목록을 읽을 수 없어')));
   },
+  async '복사한 기록과 목록과 적던 글이 깨졌을 때 알림'({ page, standin, enter, gate, check, until }) {
+    await gate.getByText('복사한 기록을 읽을 수 없어', { exact: false }).waitFor();
+    await enter();
+    standin.problems = ['쓰는 중에 목록이 깨졌습니다.'];
+    await page.evaluate(() => openPop('boards')); await page.getByText('쓰는 중에 목록이 깨졌습니다.').first().waitFor();
+    await page.evaluate(() => fbShow()); await until('적던 글의 안내', () => page.evaluate(() => $('fbStatus').textContent.includes('/자리/적던 글')));
+    check('빈 글로 엶', await page.evaluate(() => fbTitle.value === '' && fbRead));
+  },
   async '대화를 고르기 전에는 묻지 않고 닫음'({ askClose, closed, gate, check }) {
     await gate.getByRole('heading').first().waitFor();
     await askClose(); await closed();
@@ -122,6 +130,12 @@ const SCENES = {
   },
 };
 
+// 대역에 없거나 늘 빈 명령이 까닭과 함께 답한 모습.
+const ANSWERS = {
+  old_topics: { topics: [], problems: ['앞 버전의 대화를 복사한 기록을 읽을 수 없어 따로 보존했습니다.'] },
+  open_feedback: { draft: { title: '', body: '', uncertain: false }, problem: '/자리/적던 글', about: '시험' },
+  feedback_login: { signed_in: false, saved: false },
+};
 async function run(name, scene, results, troubles) {
   const standin = new Standin({ answers: { talk: [], make: [] }, wait: 20 });
   const chat = source('c1', '지난 상담', { chat: { service: null, time: null }, pieces: [piece('p1', '회의를 옮기자', { who: 'me', allowed: ['Claude Code'] })] });
@@ -132,6 +146,7 @@ async function run(name, scene, results, troubles) {
   const invoke = standin.invoke.bind(standin);
   standin.invoke = async (command, raw) => {
     if (command === standin.stuck) await new Promise(() => {});
+    if (name.includes('복사한 기록') && ANSWERS[command]) return { ok: ANSWERS[command] };
     const reply = await invoke(command, raw);
     return command === 'save_topic' && standin.rescue ? { ok: { rescued: '폴더에 쓰지 못했습니다.' } } : reply;
   };

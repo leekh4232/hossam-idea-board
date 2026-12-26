@@ -180,18 +180,14 @@ fn not_found(ai: Ai) -> String {
     format!("이 컴퓨터에서 {}를 찾지 못했습니다.", ai.label())
 }
 
-/// 로그인되어 있으면 0으로 끝난다(두 회사의 공식 명령줄 문서). 확인하지 못했으면 None이다.
-pub fn signed_in(app: &AppHandle, ai: Ai) -> Option<bool> {
-    login_status(app, ai).map(|output| output.success)
-}
-
+/// 로그인되어 있으면 0으로 끝난다(두 회사의 공식 명령줄 문서).
 /// 출력에는 이메일이 있을 수 있어 화면에 보이거나 적지 않는다.
-pub fn login_status(app: &AppHandle, ai: Ai) -> Option<Output> {
+pub fn login_status(app: &AppHandle, ai: Ai, call: u64) -> Result<Output, String> {
     let args = match ai {
         Ai::Claude => ["auth", "status"],
         Ai::Codex => ["login", "status"],
     };
-    run_cli(app, ai, &args, Duration::from_secs(10), 0).ok()
+    run_cli(app, ai, &args, Duration::from_secs(10), call)
 }
 
 /// 사람이 「Codex 로그인」을 눌렀을 때만 부른다. Codex가 브라우저를 열고, 사람이 거기에서 마칠 때까지 기다린다.
@@ -552,9 +548,7 @@ fn ask_and_wait<T: DeserializeOwned>(
     }
     let mut command = Command::new(program);
     if ai == Ai::Codex {
-        if signed_in(app, ai) != Some(true) {
-            return Err(Failure::login(ai));
-        }
+        check_login(ai, login_status(app, ai, call))?;
         command.env("CODEX_HOME", codex_home(app)?);
     }
     prepare(&mut command, job, ai, &cache, joined)
@@ -597,6 +591,15 @@ fn ask_and_wait<T: DeserializeOwned>(
     })
 }
 
+/// 확인하지 못한 것을 로그인하지 않은 것으로 알리지 않는다. 다시 로그인해도 낫지 않는다.
+fn check_login(ai: Ai, status: Result<Output, String>) -> Result<(), Failure> {
+    match status {
+        Ok(output) if output.success => Ok(()),
+        Ok(_) => Err(Failure::login(ai)),
+        Err(why) => Err(format!("{}에 로그인되어 있는지 확인하지 못했습니다. {why}", ai.label()).into()),
+    }
+}
+
 /// 빈 폴더에서 부르고, 파일 읽기와 명령 실행을 주지 않으며, 전역 지침과 훅이 끼어들지 않게 한다.
 /// 고정된 지시문만 시스템 자리에 둔다. 자료처럼 남이 쓴 글은 지시와 같은 권한을 갖지 않도록 요청에만 넣는다.
 fn prepare(command: &mut Command, job: &Job, ai: Ai, cache: &Path, joined: bool) -> std::io::Result<()> {
@@ -605,7 +608,7 @@ fn prepare(command: &mut Command, job: &Job, ai: Ai, cache: &Path, joined: bool)
         Ai::Claude => {
             let schema: Value = serde_json::from_str(job.schema)?;
             let system_file = cache.join(format!("{}-system.md", job.name));
-            fs::write(&system_file, format!("{}\n\n{}", job.system_prompt, job.prompt))?;
+            keep_fixed(&system_file, &format!("{}\n\n{}", job.system_prompt, job.prompt))?;
             command
                 .args(["-p", "--model", ai.model(job), "--effort", "low"])
                 .args(["--safe-mode", "--strict-mcp-config", "--disable-slash-commands"])
@@ -623,7 +626,7 @@ fn prepare(command: &mut Command, job: &Job, ai: Ai, cache: &Path, joined: bool)
         }
         Ai::Codex => {
             let schema_file = cache.join(format!("{}-schema.json", job.name));
-            fs::write(&schema_file, job.schema)?;
+            keep_fixed(&schema_file, job.schema)?;
             command.args(["exec", "--model", ai.model(job)]);
             // 값에 따옴표를 쓰지 않는다. 윈도우의 codex.cmd에 넘길 때 따옴표가 깨질 수 있다.
             for setting in [
@@ -660,6 +663,14 @@ fn prepare(command: &mut Command, job: &Job, ai: Ai, cache: &Path, joined: bool)
         }
     }
     Ok(())
+}
+
+/// 함께 부른 다른 AI가 읽는 중일 수 있어, 같은 내용이면 두고 다르면 한 번에 바꾼다.
+fn keep_fixed(path: &Path, text: &str) -> std::io::Result<()> {
+    if fs::read(path).is_ok_and(|old| old == text.as_bytes()) {
+        return Ok(());
+    }
+    store::save_bytes(path, text.as_bytes()).map_err(std::io::Error::other)
 }
 
 fn empty_dir(cache: &Path) -> std::io::Result<PathBuf> {
@@ -918,5 +929,15 @@ mod tests {
         for text in ["request req_84015 failed", "id 7f3e4290-1c", "14012 tokens"] {
             assert!(!matches!(kind(text), FailKind::Login | FailKind::Limit), "{text}");
         }
+    }
+
+    #[test]
+    fn a_login_that_could_not_be_checked_is_not_a_missing_login() {
+        let ended = |success| Ok(Output { success, stdout: String::new(), stderr: String::new() });
+        let failed = |status| check_login(Ai::Codex, status).err();
+        assert!(failed(ended(true)).is_none());
+        assert!(matches!(failed(ended(false)).unwrap().kind, FailKind::Login));
+        let unsure = failed(Err("Codex가 제때 끝나지 않았습니다.".into())).unwrap();
+        assert!(matches!(unsure.kind, FailKind::Other) && unsure.text.contains("확인하지 못했습니다"), "{}", unsure.text);
     }
 }

@@ -461,6 +461,8 @@ impl Default for Feedback {
 #[derive(Serialize)]
 pub struct Opened {
     draft: Draft,
+    /// 적던 글을 읽지 못한 까닭.
+    problem: Option<String>,
     about: String,
 }
 
@@ -531,8 +533,9 @@ fn keep_draft(app: &AppHandle, draft: &Draft) -> Result<(), String> {
 
 #[tauri::command(async)]
 pub fn open_feedback(app: AppHandle) -> Opened {
-    let kept = store::data_file(&app, DRAFT).and_then(|path| store::load(&path));
-    Opened { draft: kept.ok().and_then(|kept| kept.data).unwrap_or_default(), about: about(&app) }
+    let kept = store::data_file(&app, DRAFT).and_then(|path| store::load_kept(&path));
+    let (draft, problem) = kept.map_or_else(|why| (None, Some(why)), |draft| (draft, None));
+    Opened { draft: draft.unwrap_or_default(), problem, about: about(&app) }
 }
 
 /// 보내는 동안의 글은 보내기가 직접 적는다. 늦게 온 저장이 그 표시를 지우지 않게 한다.

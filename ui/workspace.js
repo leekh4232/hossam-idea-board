@@ -17,18 +17,19 @@ function endGate(result) {
 // 폴더를 정하지 않았으면 닫지 않는다. 바깥을 눌러도 닫지 않는다.
 gate.oncancel = e => { e.preventDefault(); if (cur && gateDone && !asking && !gateState.note) endGate(null); };
 gate.onclose = () => { if (gateDone || asking) openGate(); };
-async function showGate(title = '') {
+// notices는 켤 때 생긴 일이다. 아래쪽 알림은 이 화면에 가려 보이지 않으므로 이 화면에 적는다.
+async function showGate(title = '', notices = []) {
   if (gateDone) endGate(null);
   const answer = new Promise(done => { gateDone = done; });
   gateState = { list: { topics: [], last: null, parent: null }, olds: [], title, asked: title, error: '', note: '대화 목록을 읽는 중입니다', found: null, later: gateState && gateState.later };
   drawGate(); openGate();
-  await refreshGate();
+  await refreshGate(notices);
   return answer;
 }
-async function refreshGate() {
-  const errors = [];
+async function refreshGate(notices = []) {
+  const errors = [...notices];
   try { const olds = await invoke('old_topics'); gateState.olds = olds.topics; errors.push(...olds.problems); } catch (e) { errors.push(String(e)); }
-  try { gateState.list = await invoke('list_topics'); } catch (e) { errors.push(`대화 목록을 읽지 못했습니다. ${e}`); }
+  try { gateState.list = await invoke('list_topics'); errors.push(...gateState.list.problems); } catch (e) { errors.push(`대화 목록을 읽지 못했습니다. ${e}`); }
   gateState.note = ''; gateState.error = errors.join('\n'); drawGate(true);
 }
 // 하는 동안 다른 단추를 막고, 실패하면 까닭을 이 화면에 보인다. 알림은 이 화면에 가려 보이지 않는다.

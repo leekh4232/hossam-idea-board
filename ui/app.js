@@ -1453,11 +1453,11 @@ $('codexOut').onclick = async () => {
 /* ---------- 시작 ---------- */
 addEventListener('resize', () => fit(false));
 async function start() {
-  const notices = [];
+  const notices = []; let broken = null;
   try {
     const { data, kept } = await invoke('load_settings');
     if (data) Object.assign(conf, data);
-    if (kept) notices.push(`저장된 설정을 읽을 수 없어 따로 보존하고 기본값을 씁니다. ${kept}`);
+    broken = kept;
   } catch (e) { notices.push(`설정을 읽지 못해 기본값을 씁니다. ${e}`); }
   showSettings(); showLook();
   try {
@@ -1466,8 +1466,13 @@ async function start() {
   } catch (e) { notices.push(`예전 보드를 주제로 옮기지 못했습니다. 원본은 그대로 있습니다. ${e}`); }
   // 폴더를 정하기 전에는 빈 화면만 그려 두고 아무것도 저장하지 않는다.
   fromFile(blank()); render(); fit(false);
-  if (notices.length) say(notices.join(' '), 30000);
-  await showGate();
+  if (broken) {
+    // 켜 둔 사람의 글이 말없이 구독으로 가지 않게, 새로 저장하기 전에 정한다.
+    const by = await choose('저장된 설정을 읽을 수 없어 기본값으로 시작합니다', [`읽을 수 없는 설정은 따로 보존했습니다. ${broken}`, 'Claude Code를 구독으로 부를지, 이미 해 둔 API 키로 부를지 정해 주세요. API 키로 부르면 구독이 아니라 API 요금이 청구됩니다. 설정에서 언제든 바꿀 수 있습니다.'], [['plan', '구독으로 부르기'], ['key', 'API 키로 부르기']]);
+    conf.api_key = by === 'key';
+    if (!await saveSettings()) notices.push('설정을 저장하지 못했습니다. 설정에서 다시 정해 주세요.');
+  }
+  await showGate('', notices);
 }
 inp.disabled = ans.disabled = true;
 // 자료 화면(source.js)까지 다 읽은 뒤에 시작한다.

@@ -135,7 +135,7 @@ fn look(app: &AppHandle, ai: Ai) -> State {
     let version = place.as_ref().and_then(|_| version_of(app, ai, LOOK_TIME, 0).ok());
     let old = version.is_some_and(|version| version < confirmed(ai));
     // 낮은 버전에는 로그인을 묻는 명령이 없을 수 있고, 그러면 그 말을 질문으로 받아 모델을 부를 수 있다.
-    let status = version.filter(|_| !old).and_then(|_| ai::login_status(app, ai));
+    let status = version.filter(|_| !old).and_then(|_| ai::login_status(app, ai, 0).ok());
     let method = status.as_ref().filter(|_| ai == Ai::Claude).and_then(|status| {
         Some(serde_json::from_str::<Value>(&status.stdout).ok()?["authMethod"].as_str()?.to_string())
     });

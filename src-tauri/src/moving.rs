@@ -31,7 +31,13 @@ struct Move {
 }
 
 fn moved(app: &AppHandle) -> Result<Moved, String> {
-    Ok(store::load(&store::data_file(app, MOVED)?)?.data.unwrap_or_default())
+    Ok(moved_or_kept(app)?.0)
+}
+
+/// 읽을 수 없어 따로 보존했으면 그 자리도 준다.
+fn moved_or_kept(app: &AppHandle) -> Result<(Moved, Option<String>), String> {
+    let Loaded { data, kept } = store::load(&store::data_file(app, MOVED)?)?;
+    Ok((data.unwrap_or_default(), kept))
 }
 
 fn keep_moved(app: &AppHandle, moved: &Moved) -> Result<(), String> {
@@ -55,8 +61,9 @@ pub struct Olds {
 /// 아직 작업 폴더로 복사하지 않은 앞 버전의 주제.
 #[tauri::command(async)]
 pub fn old_topics(app: AppHandle) -> Result<Olds, String> {
-    let moved = moved(&app)?;
-    let mut olds = Olds { topics: Vec::new(), problems: Vec::new() };
+    let (moved, kept) = moved_or_kept(&app)?;
+    let problems = kept.map(|kept| format!("앞 버전의 대화를 복사한 기록을 읽을 수 없어 따로 보존했습니다. 이미 복사한 대화가 다시 나올 수 있고, 또 복사하면 하나가 더 생깁니다. {kept}"));
+    let mut olds = Olds { topics: Vec::new(), problems: problems.into_iter().collect() };
     let dir = store::data_file(&app, TOPICS)?;
     for id in ids_in(&dir) {
         let path = dir.join(format!("{id}.json"));

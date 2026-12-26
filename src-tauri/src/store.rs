@@ -306,10 +306,18 @@ pub struct Settings {
 
 /// 읽지 못하면 끈 것으로 보지 않고 실패한다. 켠 사람의 글이 말없이 구독으로 가지 않게 한다.
 pub fn uses_api_key(app: &AppHandle) -> Result<bool, String> {
+    api_key_in(&data_file(app, SETTINGS)?)
+}
+
+fn api_key_in(path: &Path) -> Result<bool, String> {
     let failed = |e: String| format!("「API 키 사용」 설정을 읽지 못했습니다. {e}");
-    match fs::read(data_file(app, SETTINGS)?) {
+    match fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map(|settings: Settings| settings.api_key).map_err(|e| failed(e.to_string())),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        // 읽을 수 없어 이름을 바꿔 보존한 뒤로 아직 새로 저장하지 않았다.
+        Err(e) if e.kind() == ErrorKind::NotFound && kept_aside(path).is_some() => {
+            Err(failed("저장된 설정이 깨져 켜 두었는지 알 수 없습니다. 앱을 다시 켜면 어느 쪽으로 부를지 묻습니다.".into()))
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
         Err(e) => Err(failed(e.to_string())),
     }
 }
@@ -344,7 +352,10 @@ pub fn move_old_board(app: AppHandle) -> Result<Option<String>, String> {
 pub fn load_settings(app: AppHandle) -> Result<Loaded<Settings>, String> {
     let path = data_file(&app, SETTINGS)?;
     path.parent().into_iter().for_each(sweep);
-    load(&path)
+    let Loaded { data, kept } = load(&path)?;
+    // 깨진 설정을 보존한 뒤로 아직 새로 저장하지 않았으면 다시 켜도 알린다.
+    let kept = kept.or_else(|| kept_aside(&path).filter(|_| data.is_none()).map(|kept| kept.display().to_string()));
+    Ok(Loaded { data, kept })
 }
 
 #[tauri::command(async)]
@@ -420,6 +431,13 @@ fn keep_aside(path: &Path) -> std::io::Result<PathBuf> {
     let kept = path.with_extension(format!("unreadable-{millis}.json"));
     fs::rename(path, &kept)?;
     Ok(kept)
+}
+
+/// 읽을 수 없어 이름을 바꿔 보존한 것이 있으면 그 자리다.
+pub fn kept_aside(path: &Path) -> Option<PathBuf> {
+    let start = format!("{}.unreadable-", path.file_stem().unwrap_or_default().to_string_lossy());
+    let entries = path.parent().and_then(|dir| fs::read_dir(dir).ok()).into_iter().flatten().flatten();
+    entries.map(|entry| entry.path()).filter(|path| path.file_name().is_some_and(|name| name.to_string_lossy().starts_with(&start))).max()
 }
 
 /// 임시 파일에 다 쓴 뒤 바꿔치기해, 쓰다가 꺼져도 이전 파일이 온전히 남는다.
@@ -537,5 +555,24 @@ pub fn remove_kept(path: &Path) -> Result<(), String> {
     match fs::remove_file(path) {
         Err(e) if e.kind() != ErrorKind::NotFound => Err(format!("{}: {e}", path.display())),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_broken_setting_does_not_quietly_turn_the_api_key_off() {
+        let path = std::env::temp_dir().join(format!("hossam-settings-{}", std::process::id())).join(SETTINGS);
+        let none = api_key_in(&path);
+        save_bytes(&path, "{ 깨짐".as_bytes()).unwrap();
+        let broken = api_key_in(&path);
+        let kept = load::<Settings>(&path).unwrap().kept.is_some();
+        let aside = api_key_in(&path);
+        save_bytes(&path, br#"{"when":"auto","ai":"Claude Code","api_key":true}"#).unwrap();
+        let again = api_key_in(&path);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        assert_eq!((none, broken.is_err(), kept, aside.is_err(), again), (Ok(false), true, true, true, Ok(true)));
     }
 }

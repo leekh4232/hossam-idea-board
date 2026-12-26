@@ -65,7 +65,11 @@ fn write(app: &AppHandle, topic: &str) -> Result<(), String> {
 fn put(dir: &Path, name: &str, body: &str) -> Result<(), String> {
     let path = dir.join(format!("{name}.md"));
     let text = sealed(body);
-    if fs::symlink_metadata(&path).is_ok() {
+    if let Ok(meta) = fs::symlink_metadata(&path) {
+        // 링크가 가리키는 곳을 읽거나 바꾸지 않는다. 링크도 사람이 둔 것이라 그대로 둔다.
+        if meta.is_symlink() {
+            return Ok(());
+        }
         let now = store::read(&path, store::MAX_FILE).ok().and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_default();
         // 윈도우의 편집기나 Git이 줄 끝만 바꾼 것은 사람이 고친 것이 아니다.
         let now = now.replace("\r\n", "\n");
@@ -188,5 +192,19 @@ mod tests {
         ] {
             assert_eq!(line(&text.into()), out);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_place_of_the_file_is_left_alone() {
+        let dir = std::env::temp_dir().join(format!("hossam-readable-link-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("바깥.md"), "바깥 글").unwrap();
+        std::os::unix::fs::symlink(dir.join("바깥.md"), dir.join("보드.md")).unwrap();
+        let written = put(&dir, "보드", "# 제목\n");
+        let left = (fs::symlink_metadata(dir.join("보드.md")).unwrap().is_symlink(), fs::read_to_string(dir.join("바깥.md")).unwrap(), fs::read_dir(&dir).unwrap().count());
+        fs::remove_dir_all(&dir).unwrap();
+        written.unwrap();
+        assert_eq!(left, (true, "바깥 글".into(), 2));
     }
 }

@@ -8,7 +8,7 @@ use crate::past::fold;
 use crate::readable;
 use crate::source::{apart, now_millis};
 use crate::store::{self, load_kept, Kept, Loaded, Talk, Topic, Turn, CONSENT, FOLDERS, PLACES, TYPING};
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -64,22 +64,29 @@ struct Place {
 
 type Stamp = (u64, u64);
 
-static KNOWN_PLACES: Mutex<Option<Registry>> = Mutex::new(None);
+/// 목록을 읽을 수 없어 따로 보존한 자리. 다음에 목록을 보일 때 한 번 알린다.
+static LOST: Mutex<Option<String>> = Mutex::new(None);
 
 /// 아는 폴더의 목록을 보거나 고친다. 바뀌었으면 저장한다.
 fn registry<T>(app: &AppHandle, work: impl FnOnce(&mut Registry) -> T) -> Result<T, String> {
-    let mut known = KNOWN_PLACES.lock().unwrap();
-    let path = store::data_file(app, REGISTRY)?;
-    if known.is_none() {
-        *known = Some(store::load(&path)?.data.unwrap_or_default());
-    }
-    let registry = known.as_mut().unwrap();
-    let before = registry.clone();
-    let result = work(registry);
-    if *registry != before {
-        store::save(&path, registry)?;
+    let mut lost = LOST.lock().unwrap();
+    let (result, kept) = change_registry(&store::data_file(app, REGISTRY)?, work)?;
+    if kept.is_some() {
+        *lost = kept;
     }
     Ok(result)
+}
+
+/// 맥에서는 앱의 사본을 함께 켤 수 있다. 기억해 둔 목록으로 다른 앱이 넣은 대화를 지우지 않게 부를 때마다 다시 읽는다.
+fn change_registry<T>(path: &Path, work: impl FnOnce(&mut Registry) -> T) -> Result<(T, Option<String>), String> {
+    let Loaded { data, kept } = store::load::<Registry>(path)?;
+    let mut registry = data.unwrap_or_default();
+    let before = registry.clone();
+    let result = work(&mut registry);
+    if registry != before {
+        store::save(path, &registry)?;
+    }
+    Ok((result, kept))
 }
 
 /// 목록에 넣는다. 이미 있으면 폴더를 바꾼다.
@@ -123,18 +130,35 @@ pub fn inner(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
         Look::Talk(found) if found == id => Ok(folder.join(INNER)),
         Look::Talk(_) => Err(format!("이 폴더에는 다른 대화가 들어 있습니다. {}", folder.display())),
         Look::Newer => Err(NEWER.into()),
-        _ => Err(format!("찾을 수 없음: 작업 폴더를 옮겼거나 이름을 바꿨거나 지운 것 같습니다. {}", folder.display())),
+        Look::Broken => Err(broken(&folder)),
+        Look::Linked(link) => Err(linked(&link)),
+        Look::Foreign => Err(format!("이 폴더의 {INNER}에 대화의 표시({MARK})가 없습니다. 동기화하는 폴더이면 다 받은 뒤에 다시 열어 주세요. {}", folder.display())),
+        Look::Empty | Look::Missing => Err(format!("찾을 수 없음: 작업 폴더를 옮겼거나 이름을 바꿨거나 지운 것 같습니다. {}", folder.display())),
     }
 }
 
 const NEWER: &str = "더 새 버전의 앱이 쓴 폴더라 열지 않았습니다. 앱을 새로 받아 주세요.";
 
+fn broken(folder: &Path) -> String {
+    let mark = folder.join(INNER).join(MARK);
+    format!("대화의 표시 파일을 읽을 수 없어 열지 않았습니다. 보드와 대화는 그대로 있습니다. 동기화 서비스나 백업에 남은 이전 버전으로 이 파일을 되돌린 뒤 다시 열어 주세요. {}", mark.display())
+}
+
+fn linked(link: &Path) -> String {
+    format!("작업 폴더 안에 다른 곳을 가리키는 링크가 있어 열지 않았습니다. 링크 대신 원래 파일이나 폴더를 그 자리에 둔 뒤 다시 열어 주세요. {}", link.display())
+}
+
+#[derive(Debug, PartialEq)]
 enum Look {
     Talk(String),
     /// 대화가 아직 없는 폴더.
     Empty,
-    /// 이름만 같은 다른 폴더이거나, 바깥을 가리키는 링크가 있다.
+    /// 이름만 같은 다른 폴더이거나, 대화의 표시가 아직 없다.
     Foreign,
+    /// 대화의 표시를 읽을 수 없다.
+    Broken,
+    /// 다른 곳을 가리키는 링크가 있다. 그 링크의 자리다.
+    Linked(PathBuf),
     Newer,
     Missing,
 }
@@ -148,11 +172,12 @@ fn look(folder: &Path) -> Result<Look, String> {
     match fs::symlink_metadata(&inner) {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Look::Empty),
         Err(e) => return Err(failed(e)),
+        Ok(meta) if meta.is_symlink() => return Ok(Look::Linked(inner)),
         Ok(meta) if !meta.is_dir() => return Ok(Look::Foreign),
         Ok(_) => {}
     }
-    if has_links(&inner) {
-        return Ok(Look::Foreign);
+    if let Some(link) = link_in(&inner) {
+        return Ok(Look::Linked(link));
     }
     let bytes = match store::read(&inner.join(MARK), 64 * 1024) {
         Ok(bytes) => bytes,
@@ -162,7 +187,7 @@ fn look(folder: &Path) -> Result<Look, String> {
         }
         Err(e) => return Err(failed(e)),
     };
-    let mark: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    let Ok(mark) = serde_json::from_slice::<Value>(&bytes) else { return Ok(Look::Broken) };
     Ok(match (mark["format"].as_u64(), mark["id"].as_str()) {
         (Some(format), _) if format > DEEP => Look::Newer,
         (Some(_), Some(id)) if store::is_id(id) => Look::Talk(id.into()),
@@ -170,10 +195,15 @@ fn look(folder: &Path) -> Result<Look, String> {
     })
 }
 
-/// 링크를 따라 폴더 밖에 쓰거나 밖의 파일을 읽지 않는다.
-fn has_links(inner: &Path) -> bool {
-    let linked = |name: &&str| fs::symlink_metadata(inner.join(name)).is_ok_and(|meta| meta.is_symlink());
-    PARTS.iter().chain(&[MARK, TOPIC, MEMORY]).any(|name| linked(&name))
+/// 링크를 따라 폴더 밖에 쓰거나 밖의 파일을 읽지 않는다. 앱이 쓰는 자리와 그 폴더 안의 파일을 모두 본다.
+fn link_in(inner: &Path) -> Option<PathBuf> {
+    let is_link = |path: &PathBuf| fs::symlink_metadata(path).is_ok_and(|meta| meta.is_symlink());
+    let inside = |part: &str| {
+        let entries = fs::read_dir(inner.join(part)).into_iter().flatten().flatten();
+        entries.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_symlink())).map(|entry| entry.path()).next()
+    };
+    let own = PARTS.iter().chain(&[MARK, TOPIC, MEMORY]).map(|name| inner.join(name)).find(is_link);
+    own.or_else(|| PARTS.into_iter().find_map(inside))
 }
 
 pub fn is_talk(folder: &Path, id: &str) -> bool {
@@ -184,7 +214,7 @@ pub fn is_talk(folder: &Path, id: &str) -> bool {
 pub fn is_half_copied(folder: &Path) -> bool {
     let inner = folder.join(INNER);
     let real = |path: &Path| fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir());
-    real(folder) && !has_links(&inner) && fs::symlink_metadata(inner.join(MARK)).is_err() && (real(&inner) || fs::symlink_metadata(&inner).is_err())
+    real(folder) && link_in(&inner).is_none() && fs::symlink_metadata(inner.join(MARK)).is_err() && (real(&inner) || fs::symlink_metadata(&inner).is_err())
 }
 
 /* ---------- 폴더 고르기와 만들기 ---------- */
@@ -209,6 +239,15 @@ async fn ask_folder(window: &WebviewWindow, title: &str) -> Result<Option<PathBu
     choice.map(|choice| choice.into_path().map_err(|e| e.to_string())).transpose()
 }
 
+/// 앱이 만든 `idea-board`를 골랐으면 그것이 든 폴더를 준다.
+fn outer(path: PathBuf) -> PathBuf {
+    let ours = path.file_name().is_some_and(|name| name == INNER) && fs::symlink_metadata(path.join(MARK)).is_ok();
+    match path.parent() {
+        Some(parent) if ours => parent.into(),
+        _ => path,
+    }
+}
+
 /// 새 폴더를 만들 상위 위치를 고른다. 취소했으면 None이다.
 #[tauri::command]
 pub async fn pick_parent(app: AppHandle, window: WebviewWindow) -> Result<Option<String>, String> {
@@ -221,12 +260,14 @@ pub async fn pick_parent(app: AppHandle, window: WebviewWindow) -> Result<Option
 /// 대화를 담거나 열 폴더를 고른다. 아직 아무것도 쓰지 않는다. 취소했으면 None이다.
 #[tauri::command]
 pub async fn pick_workspace(window: WebviewWindow, chosen: State<'_, Chosen>) -> Result<Option<Found>, String> {
-    let Some(path) = ask_folder(&window, "작업 폴더 고르기").await? else { return Ok(None) };
+    let Some(path) = ask_folder(&window, "작업 폴더 고르기").await?.map(outer) else { return Ok(None) };
     let title = match look(&path)? {
-        Look::Talk(_) => Some(read_head(&path.join(INNER))?.title),
+        Look::Talk(_) => Some(title_in(&path)?),
         Look::Empty => None,
         Look::Newer => return Err(NEWER.into()),
         Look::Missing => return Err("폴더를 찾을 수 없습니다.".into()),
+        Look::Broken => return Err(broken(&path)),
+        Look::Linked(link) => return Err(linked(&link)),
         Look::Foreign => return Err(format!("이 폴더의 {INNER}는 이 앱이 만든 것이 아니라 쓰지 않았습니다. 다른 폴더를 골라 주세요.")),
     };
     let files = fs::read_dir(&path).map_err(|e| e.to_string())?.flatten().any(|entry| !entry.file_name().to_string_lossy().starts_with('.') && entry.file_name() != INNER);
@@ -268,7 +309,7 @@ pub fn open_here(app: AppHandle, chosen: State<'_, Chosen>) -> Result<String, St
             write_mark(&path, &id, format_of(&path.join(INNER)))?;
         }
     }
-    register(&app, &id, &path, &read_head(&path.join(INNER))?.title)?;
+    register(&app, &id, &path, &title_in(&path)?)?;
     Ok(id)
 }
 
@@ -368,9 +409,11 @@ pub fn copy_into(app: &AppHandle, folder: &Path, id: &str, topic: &mut Topic, fi
 /// 옮긴 폴더를 다시 찾는다. 같은 대화일 때만 잇는다. 취소했으면 false다.
 #[tauri::command]
 pub async fn find_workspace(app: AppHandle, window: WebviewWindow, id: String) -> Result<bool, String> {
-    let Some(path) = ask_folder(&window, "옮긴 작업 폴더 찾기").await? else { return Ok(false) };
+    let Some(path) = ask_folder(&window, "옮긴 작업 폴더 찾기").await?.map(outer) else { return Ok(false) };
     match look(&path)? {
         Look::Talk(found) if found == id => {}
+        Look::Broken => return Err(broken(&path)),
+        Look::Linked(link) => return Err(linked(&link)),
         _ => return Err("고른 폴더에 이 대화가 없습니다. idea-board 폴더가 바로 안에 있는 폴더를 골라 주세요.".into()),
     }
     let path = text_of(&path)?;
@@ -402,6 +445,7 @@ pub struct TopicList {
     topics: Vec<Summary>,
     last: Option<String>,
     parent: Option<String>,
+    problems: Vec<String>,
 }
 
 /// 최근에 고친 차례로 준다. topic.json이 바뀐 대화만 다시 읽는다.
@@ -411,7 +455,9 @@ pub fn list_topics(app: AppHandle) -> Result<TopicList, String> {
     let known = registry(&app, |known| known.clone())?;
     let mut topics: Vec<Summary> = known.places.into_iter().map(|place| summary(place, None)).collect();
     topics.sort_by_key(|topic| Reverse(topic.modified));
-    Ok(TopicList { topics, last: known.last, parent: known.parent })
+    let lost = LOST.lock().unwrap().take();
+    let problems = lost.map(|kept| format!("대화 목록을 읽을 수 없어 따로 보존하고 빈 목록으로 시작합니다. 대화는 저마다의 폴더에 그대로 있으니 「다른 폴더 열기」로 그 폴더를 골라 주세요. {kept}"));
+    Ok(TopicList { topics, last: known.last, parent: known.parent, problems: problems.into_iter().collect() })
 }
 
 fn summary(place: Place, missing: Option<String>) -> Summary {
@@ -434,9 +480,14 @@ pub async fn check_topic(app: AppHandle, id: String) -> Result<Summary, String> 
 }
 
 fn refresh(inner: &Path, place: &mut Place) -> Result<(), String> {
-    let stamp = stamp_of(&inner.join(TOPIC)).ok_or(NO_TOPIC)?;
+    let Some(stamp) = stamp_of(&inner.join(TOPIC)) else {
+        return store::kept_aside(&inner.join(TOPIC)).map(drop).ok_or(NO_TOPIC.into());
+    };
     if stamp != place.stamp {
-        place.title = read_head(inner)?.title;
+        // 읽을 수 없는 내용이면 아는 제목을 그대로 둔다. 따로 보존하는 것은 대화를 열 때 한다.
+        if let Some(head) = peek::<Topic>(&inner.join(TOPIC))? {
+            place.title = head.title;
+        }
         place.answers = turn_files(inner)?.len();
         place.stamp = stamp;
     }
@@ -471,10 +522,17 @@ struct Known {
     turns: HashMap<String, Seen>,
 }
 
+impl Known {
+    /// 화면에 올리지 않은 문답도 내용까지 기억한다. 동기화 프로그램이 고친 때만 바꾼 것을 충돌로 보지 않게 한다.
+    fn of(inner: &Path, names: &[String]) -> Self {
+        Known { topic: seen_of(&inner.join(TOPIC)), turns: names.iter().map(|name| (name.clone(), seen_of(&inner.join(TURNS).join(name)))).collect() }
+    }
+}
+
 #[derive(Clone, Default)]
 struct Seen {
     stamp: Stamp,
-    /// 내용을 읽지 않았으면 비어 있다.
+    /// 읽지 못했으면 비어 있다.
     hash: String,
 }
 
@@ -493,7 +551,8 @@ fn seen_of(path: &Path) -> Seen {
 
 impl Seen {
     fn is_now(&self, path: &Path) -> bool {
-        stamp_of(path).is_some_and(|stamp| stamp == self.stamp || !self.hash.is_empty() && seen_of(path).hash == self.hash)
+        // 없는 파일은 둘 다 기본값이라 같다.
+        stamp_of(path).unwrap_or_default() == self.stamp || !self.hash.is_empty() && seen_of(path).hash == self.hash
     }
 }
 
@@ -515,9 +574,58 @@ fn parts_of(name: &str) -> Option<(u32, &str)> {
     (number.len() == 6 && store::is_id(id)).then(|| Some((number.parse().ok()?, id)))?
 }
 
-fn read_file<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
-    let Loaded { data, kept } = store::load(path)?;
-    data.ok_or_else(|| kept.map_or(NO_TOPIC.into(), |kept| format!("대화의 파일 하나를 읽을 수 없어 따로 보존했습니다. {kept}")))
+/// 보기만 한다. 내용을 읽을 수 없으면 None이고, 그 파일은 그대로 둔다.
+fn peek<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, String> {
+    match store::read(path, store::MAX_FILE) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Err(NO_TOPIC.into()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+fn read_file<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
+    peek(path)?.ok_or_else(|| format!("대화의 파일 하나를 읽을 수 없습니다. {}", path.display()))
+}
+
+fn json_in(dir: &Path) -> Vec<String> {
+    let names = fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|entry| entry.file_name().into_string().ok());
+    names.filter(|name| name.ends_with(".json")).collect()
+}
+
+/// 폴더에 든 대화의 제목. 읽을 수 없으면 폴더의 이름이다.
+fn title_in(folder: &Path) -> Result<String, String> {
+    let inner = folder.join(INNER);
+    match peek::<Topic>(&inner.join(TOPIC)) {
+        Ok(Some(head)) => Ok(head.title),
+        Err(why) if store::kept_aside(&inner.join(TOPIC)).is_none() => Err(why),
+        _ => Ok(name_of(folder)),
+    }
+}
+
+/// 여는 대화를 읽는다. 읽을 수 없는 파일은 따로 보존하고, 남은 보드와 문답으로 연다. 보드를 잃었으면 title로 빈 보드를 만든다.
+/// 화면에 올리는 문답은 뒤의 PAGE개다. 문답 파일의 이름은 읽을 수 있는 것만 모두 준다.
+fn open_whole(inner: &Path, title: &str) -> Result<(Topic, Vec<String>), String> {
+    let names = turn_files(inner)?;
+    let head = match store::load(&inner.join(TOPIC))? {
+        Loaded { data: Some(head), .. } => head,
+        Loaded { kept: None, .. } if store::kept_aside(&inner.join(TOPIC)).is_none() => return Err(NO_TOPIC.into()),
+        _ => Topic::blank(title),
+    };
+    let (turns, lost) = take_turns(inner, &names[names.len().saturating_sub(PAGE)..])?;
+    let names = names.into_iter().filter(|name| !lost.contains(name)).collect();
+    Ok((join(head, turns), names))
+}
+
+/// 문답과, 읽을 수 없어 따로 보존한 파일의 이름.
+fn take_turns(inner: &Path, names: &[String]) -> Result<(Vec<Turn>, Vec<String>), String> {
+    let (mut turns, mut lost) = (Vec::new(), Vec::new());
+    for name in names {
+        match store::load(&inner.join(TURNS).join(name))?.data {
+            Some(turn) => turns.push(turn),
+            None => lost.push(name.clone()),
+        }
+    }
+    Ok((turns, lost))
 }
 
 /// 문답을 뺀 topic.json.
@@ -623,19 +731,14 @@ pub struct Opened {
 #[tauri::command(async)]
 pub fn load_topic(app: AppHandle, id: String) -> Result<Opened, String> {
     let inner = inner(&app, &id)?;
-    let names = turn_files(&inner)?;
-    let head = read_head(&inner)?;
-    let earlier = names.len().saturating_sub(PAGE);
-    let topic = add_own(&app, &id, join(head, read_turns(&inner, &names[earlier..])?))?;
+    let known_title = registry(&app, |known| known.places.iter().find(|place| place.id == id).map(|place| place.title.clone()))?;
+    let (topic, names) = open_whole(&inner, &known_title.unwrap_or_default())?;
+    let shown = topic.talk.as_ref().map_or(0, |talk| talk.turns.len());
+    let earlier = names.len().saturating_sub(shown);
+    let topic = add_own(&app, &id, topic)?;
     let notices = notices(&inner, &names)?;
     let path = inner.join(TOPIC);
-    let known = Known {
-        topic: seen_of(&path),
-        turns: names.iter().enumerate().map(|(n, name)| {
-            let at = inner.join(TURNS).join(name);
-            (name.clone(), if n < earlier { Seen { stamp: stamp_of(&at).unwrap_or_default(), hash: String::new() } } else { seen_of(&at) })
-        }).collect(),
-    };
+    let known = Known::of(&inner, &names);
     let modified = known.topic.stamp.1;
     store::sweep(&inner);
     PARTS.iter().for_each(|part| store::sweep(&inner.join(part)));
@@ -660,11 +763,18 @@ fn note(known: &mut Registry, id: &str, title: &str, answers: usize, path: &Path
 
 /// 자동으로 합치지 않는 것을 알린다. 동기화 프로그램이 만든 사본은 이름의 언어에 기대지 않고 앱이 짓지 않는 이름으로 가린다.
 fn notices(inner: &Path, names: &[String]) -> Result<Vec<String>, String> {
-    let names_in = |dir: &Path| fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|entry| entry.file_name().into_string().ok()).filter(|name| name.ends_with(".json")).collect::<Vec<_>>();
-    let ours = |name: &String| name == TOPIC || name.starts_with("topic.conflict-") || name.starts_with("topic.unreadable-");
-    let mut copies: Vec<String> = names_in(inner).into_iter().filter(|name| name.starts_with("topic") && !ours(name)).collect();
-    copies.extend(names_in(&inner.join(TURNS)).into_iter().filter(|name| parts_of(name).is_none() && !name.contains(".unreadable-")));
+    let ours = |name: &String| name == TOPIC || name.starts_with("topic.conflict-");
+    let mut copies: Vec<String> = json_in(inner).into_iter().filter(|name| name.starts_with("topic") && !ours(name)).collect();
+    copies.extend(json_in(&inner.join(TURNS)).into_iter().filter(|name| parts_of(name).is_none()));
+    let (unreadable, copies): (Vec<String>, Vec<String>) = copies.into_iter().partition(|name| name.contains(".unreadable-"));
     let mut notices = Vec::new();
+    let has_board = fs::exists(inner.join(TOPIC)).unwrap_or(true);
+    if !has_board {
+        notices.push(format!("보드를 담은 {TOPIC}을 읽을 수 없어 빈 보드로 열었습니다. 읽을 수 있는 문답은 그대로 있습니다. 동기화 서비스나 백업에 이전 버전이 있으면 더 적기 전에 앱을 끄고 {TOPIC}으로 되돌려 주세요."));
+    }
+    if !unreadable.is_empty() {
+        notices.push(format!("읽을 수 없어 따로 보존한 파일이 있습니다. 필요 없으면 {INNER} 폴더에서 지워 주세요. {}", unreadable.join(", ")));
+    }
     if !copies.is_empty() {
         notices.push(format!("동기화하면서 생긴 사본이 있습니다. 합치지 않고 그대로 두었으니 폴더에서 견주어 주세요. {}", copies.join(", ")));
     }
@@ -672,7 +782,7 @@ fn notices(inner: &Path, names: &[String]) -> Result<Vec<String>, String> {
     if numbers.windows(2).any(|pair| pair[0] == pair[1]) {
         notices.push("다른 컴퓨터에서 같은 차례에 답한 문답이 있어 둘 다 남겼습니다.".into());
     }
-    if lost_depth(inner)? {
+    if has_board && lost_depth(inner)? {
         notices.push("앞 버전의 앱이 저장해 글의 단계가 풀렸을 수 있습니다. 글은 그대로 있습니다. 동기화 서비스에 남은 topic.json의 이전 버전으로 되살릴 수 있습니다.".into());
     }
     Ok(notices)
@@ -692,7 +802,15 @@ pub fn load_turns(app: AppHandle, id: String, before: String, all: bool) -> Resu
     let found = names.iter().position(|name| parts_of(name).is_some_and(|(_, turn)| turn == before));
     let end = if before.is_empty() { Some(names.len()) } else { found }.ok_or("앞의 문답을 찾지 못했습니다. 대화를 다시 열어 주세요.")?;
     let earlier = if all { 0 } else { end.saturating_sub(PAGE) };
-    Ok(Page { turns: read_turns(&inner, &names[earlier..end])?, earlier })
+    let (turns, lost) = take_turns(&inner, &names[earlier..end])?;
+    if lost.is_empty() {
+        return Ok(Page { turns, earlier });
+    }
+    // 이름을 바꾼 것을 바깥에서 바뀐 것으로 보지 않게 한다.
+    if let Some(known) = KNOWN.lock().unwrap().as_mut().and_then(|known| known.get_mut(&id)) {
+        known.turns.retain(|name, _| !lost.contains(name));
+    }
+    Err(format!("읽을 수 없는 문답 {}개를 따로 보존했습니다. 나머지는 다시 누르면 보입니다. {}", lost.len(), lost.join(", ")))
 }
 
 fn changed_outside(inner: &Path, known: &Known) -> Result<bool, String> {
@@ -736,7 +854,10 @@ fn write_topic(app: &AppHandle, id: &str, topic: &Topic, removed: &[String], for
     let known = all.get_or_insert_default().entry(id.into()).or_default();
     let name = format!("topic.conflict-{}.json", now_millis());
     if force {
-        store::save(&inner.join(&name), &read_whole(&inner)?)?;
+        // 폴더의 보드를 읽을 수 없으면 사본 대신 그 파일을 그대로 보존한다.
+        if store::load::<Topic>(&inner.join(TOPIC))?.data.is_some() {
+            store::save(&inner.join(&name), &read_whole(&inner)?)?;
+        }
     } else if changed_outside(&inner, known)? {
         let mut mine = serde_json::to_value(topic).map_err(|e| e.to_string())?;
         mine["draft"] = json!("");
@@ -780,7 +901,7 @@ fn write_topic(app: &AppHandle, id: &str, topic: &Topic, removed: &[String], for
         known.topic = Seen { stamp: stamp_of(&path).unwrap_or_default(), hash };
     }
     if force {
-        known.turns = names.iter().map(|name| (name.clone(), seen_of(&inner.join(TURNS).join(name)))).collect();
+        known.turns = Known::of(&inner, &names).turns;
     } else {
         let gone = |name: &String| parts_of(name).is_some_and(|(_, id)| !shown.contains(id) && removed.iter().any(|removed| removed == id));
         for name in names.extract_if(.., |name| gone(name)) {
@@ -895,5 +1016,155 @@ mod tests {
     fn a_korean_path_is_measured_the_way_windows_does() {
         assert!(!too_long(Path::new(&"가".repeat(150))));
         assert!(too_long(Path::new(&"가".repeat(151))));
+    }
+
+    /// 문답이 있는 대화를 임시 폴더에 쓴다.
+    fn talk_of(name: &str, count: usize) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("hossam-workspace-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let ask = |question: String| json!({ "reflect": "", "question": question, "hints": [], "others": [] });
+        let turns: Vec<Value> = (1..=count).map(|n| json!({ "id": format!("t{n}"), "ask": ask(format!("질문 {n}")), "answer": "답", "done": true, "notes": [] })).collect();
+        let topic: Topic = serde_json::from_value(json!({
+            "title": "제목", "skin": "studio", "groups": [], "pending": [{ "id": "i1", "text": "글" }],
+            "talk": { "topic": "제목", "skipped": [], "turns": turns, "now": ask("다음".into()) },
+        })).unwrap();
+        write_whole(&folder.join(INNER), &topic).and_then(|_| write_mark(&folder, "w1", FORMAT)).unwrap();
+        folder
+    }
+
+    fn turns_in(topic: &Topic) -> Vec<&str> {
+        topic.talk.iter().flat_map(|talk| &talk.turns).map(|turn| turn.id.as_str()).collect()
+    }
+
+    #[test]
+    fn a_broken_board_still_opens_with_its_talk() {
+        let folder = talk_of("board", 2);
+        let inner = folder.join(INNER);
+        fs::write(inner.join(TOPIC), "{ 깨짐").unwrap();
+        // 앞 버전에서 이미 이름을 바꿔 topic.json이 없는 두 번째에도 같다.
+        for _ in 0..2 {
+            let (topic, names) = open_whole(&inner, "아는 제목").unwrap();
+            assert_eq!((topic.title.as_str(), turns_in(&topic)), ("아는 제목", vec!["t1", "t2"]));
+            let told = notices(&inner, &names).unwrap().join(" ");
+            assert!(told.contains("빈 보드로 열었습니다") && told.contains("topic.unreadable-"), "{told}");
+            assert_eq!(changed_outside(&inner, &Known::of(&inner, &names)), Ok(false));
+        }
+        assert_eq!(json_in(&inner).iter().filter(|name| name.starts_with("topic.unreadable-")).count(), 1);
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_topic_not_yet_downloaded_is_not_opened_as_a_blank_board() {
+        let folder = talk_of("late", 1);
+        fs::remove_file(folder.join(INNER).join(TOPIC)).unwrap();
+        let opened = open_whole(&folder.join(INNER), "제목").map(|_| ());
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(opened, Err(NO_TOPIC.into()));
+    }
+
+    #[test]
+    fn a_broken_turn_does_not_hide_the_others() {
+        let folder = talk_of("turn", 3);
+        let inner = folder.join(INNER);
+        fs::write(inner.join(TURNS).join("000002-t2.json"), "").unwrap();
+        let (topic, names) = open_whole(&inner, "").unwrap();
+        let told = notices(&inner, &names).unwrap().join(" ");
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!((turns_in(&topic), names.len()), (vec!["t1", "t3"], 2));
+        assert!(told.contains("000002-t2.unreadable-"), "{told}");
+    }
+
+    #[test]
+    fn looking_at_the_list_or_searching_does_not_rename_files() {
+        let folder = talk_of("peek", 2);
+        let inner = folder.join(INNER);
+        fs::write(inner.join(TOPIC), "{ 깨짐").unwrap();
+        fs::write(inner.join(TURNS).join("000001-t1.json"), "{ 깨짐").unwrap();
+        let mut place = Place { id: "w1".into(), path: String::new(), title: "아는 제목".into(), answers: 0, stamp: (0, 0) };
+        let shown = refresh(&inner, &mut place);
+        let found = read_whole(&inner).is_ok();
+        let kept = (inner.join(TOPIC).exists(), turn_files(&inner).unwrap().len());
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!((shown, found, kept), (Ok(()), false, (true, 2)));
+        assert_eq!((place.title.as_str(), place.answers), ("아는 제목", 2));
+    }
+
+    #[test]
+    fn a_new_time_with_the_same_words_is_not_a_change() {
+        let folder = talk_of("time", PAGE + 5);
+        let inner = folder.join(INNER);
+        let known = Known::of(&inner, &open_whole(&inner, "").unwrap().1);
+        let first = inner.join(TURNS).join("000001-t1.json");
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        for path in [&first, &inner.join(TOPIC)] {
+            fs::File::options().write(true).open(path).unwrap().set_modified(later).unwrap();
+        }
+        let touched = changed_outside(&inner, &known);
+        fs::write(&first, fs::read_to_string(&first).unwrap().replace("답", "고친 답")).unwrap();
+        let edited = changed_outside(&inner, &known);
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!((touched, edited), (Ok(false), Ok(true)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_anywhere_the_app_reads_is_refused_and_left_alone() {
+        use std::os::unix::fs::symlink;
+        for at in ["turns/000001-t1.json", "topic.json", "sources/s1.json", "originals", "memory.json"] {
+            let folder = talk_of("link", 1);
+            let (link, outside) = (folder.join(INNER).join(at), folder.join("바깥"));
+            fs::write(&outside, "바깥 글").unwrap();
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+            let _ = fs::remove_file(&link);
+            symlink(&outside, &link).unwrap();
+            let found = look(&folder);
+            let left = (fs::symlink_metadata(&link).unwrap().is_symlink(), fs::read_to_string(&outside).unwrap());
+            fs::remove_dir_all(&folder).unwrap();
+            assert_eq!(found, Ok(Look::Linked(link)));
+            assert_eq!(left, (true, "바깥 글".into()));
+        }
+    }
+
+    #[test]
+    fn a_broken_mark_is_told_apart_from_a_missing_folder() {
+        let folder = talk_of("mark", 1);
+        let good = look(&folder);
+        fs::write(folder.join(INNER).join(MARK), "{ 깨짐").unwrap();
+        let bad = look(&folder);
+        fs::remove_file(folder.join(INNER).join(MARK)).unwrap();
+        let none = look(&folder);
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!([good, bad, none, look(&folder)], [Ok(Look::Talk("w1".into())), Ok(Look::Broken), Ok(Look::Foreign), Ok(Look::Missing)]);
+    }
+
+    #[test]
+    fn choosing_the_inner_folder_opens_the_one_around_it() {
+        let folder = talk_of("outer", 1);
+        let same_name = folder.join("다른 자리").join(INNER);
+        fs::create_dir_all(&same_name).unwrap();
+        let chosen = [outer(folder.join(INNER)), outer(folder.clone()), outer(same_name.clone())];
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(chosen, [folder.clone(), folder, same_name]);
+    }
+
+    #[test]
+    fn two_apps_keep_each_others_topics_and_a_broken_list_is_told() {
+        let path = std::env::temp_dir().join(format!("hossam-registry-{}", std::process::id())).join(REGISTRY);
+        let add = |id: &str| {
+            let place = Place { id: id.into(), path: String::new(), title: String::new(), answers: 0, stamp: (0, 0) };
+            change_registry(&path, |known| known.places.push(place)).unwrap().1
+        };
+        assert_eq!(add("a"), None);
+        // 다른 앱이 넣은 모습.
+        let mut other: Registry = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        other.places.push(Place { id: "b".into(), path: String::new(), title: String::new(), answers: 0, stamp: (0, 0) });
+        store::save(&path, &other).unwrap();
+        add("c");
+        let ids = change_registry(&path, |known| known.places.iter().map(|place| place.id.clone()).collect::<Vec<_>>()).unwrap().0;
+        fs::write(&path, "{ 깨짐").unwrap();
+        let kept = add("d");
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        assert_eq!(ids, ["a", "b", "c"]);
+        assert!(kept.is_some_and(|kept| kept.contains("workspaces.unreadable-")));
     }
 }

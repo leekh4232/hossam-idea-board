@@ -31,9 +31,10 @@ async function fbShowLogin() {
 async function fbShow() {
   closePops();
   if (!fbRead) {
-    const { draft, about } = await invoke('open_feedback');
+    const { draft, problem, about } = await invoke('open_feedback');
     fbTitle.value = draft.title; fbBody.value = draft.body; fbUncertain = draft.uncertain; fbRead = true;
     $('fbAbout').textContent = `함께 보내는 정보(이것뿐입니다): ${about}`;
+    if (problem) fbSay(`적던 글을 불러오지 못했습니다. ${problem}`);
     if (fbUncertain) fbSay('지난번에 보낸 글의 결과를 받지 못했습니다. ', ...fbMaybe());
   }
   fbSync(); if (!fbBox.open) fbBox.showModal();

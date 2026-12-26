@@ -1,4 +1,10 @@
-로컬 AI의 질문에 답하며 생각을 꺼내고, 포스트잇 보드와 마인드맵에서 다듬는 맥·윈도우 앱임. 자세한 소개는 [hib.hossam.kr](https://hib.hossam.kr)에 있음
+로컬 AI의 질문에 답하며 생각을 꺼내고, 포스트잇 보드와 마인드맵에서 다듬는 맥·윈도우 앱임. 자세한 소개는 [소개 페이지](https://hossam.kr/apps/hossam-idea-board/)에 있음
+
+## 0.0.8에서 바뀐 점
+
+「도움말」의 「사용법」이 새 주소 [hossam.kr/apps/hossam-idea-board/manual.html](https://hossam.kr/apps/hossam-idea-board/manual.html)을 엶. 다른 기능은 바뀌지 않음
+
+- 0.0.7의 「사용법」이 여는 옛 주소는 곧 없어질 예정
 
 ## 0.0.7에서 바뀐 점
 

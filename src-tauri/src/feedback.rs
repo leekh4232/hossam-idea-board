@@ -22,7 +22,7 @@ use url::form_urlencoded;
 const CLIENT_ID: &str = "Iv23li9tblDqvQfLGF2q";
 const ISSUES_URL: &str = "https://api.github.com/repos/leekh4232/hossam-idea-board/issues";
 const ISSUES_PAGE: &str = "https://github.com/leekh4232/hossam-idea-board/issues";
-const MANUAL_PAGE: &str = "https://hib.hossam.kr/manual.html";
+const MANUAL_PAGE: &str = "https://hossam.kr/apps/hossam-idea-board/manual.html";
 const REVOKE_PAGE: &str = "https://github.com/settings/apps/authorizations";
 const DEVICE_URL: &str = "https://github.com/login/device/code";
 const TOKEN_URL: &str = "https://github.com/login/oauth/access_token";

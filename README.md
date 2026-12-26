@@ -9,15 +9,6 @@
 
 지금 버전은 0.0.9이며, 버전마다의 파일과 바뀐 점은 [릴리스](https://github.com/leekh4232/hossam-idea-board/releases)에 있음. 보완할 점은 [GitHub 이슈](https://github.com/leekh4232/hossam-idea-board/issues)로 받음. 자세한 규칙과 만드는 순서는 [설계 문서](DESIGN.md)에 있음
 
-## Homebrew로 설치
-
-맥에서는 [Homebrew](https://brew.sh/)로도 설치할 수 있음. 서명이 없는 앱이라 처음 열기 전에 둘째 명령을 한 번 실행함. 이 명령은 macOS의 확인 절차를 건너뛰므로 믿을 수 있을 때만 씀
-
-```sh
-brew install --cask leekh4232/tap/hossam-idea-board
-xattr -dr com.apple.quarantine "/Applications/Hossam Idea Board.app"
-```
-
 ## 필요한 것
 
 - 맥: Apple 실리콘과 macOS 13.3 이상
@@ -180,9 +171,56 @@ Codex를 고르면 사용량을 조회할 때도 이 컴퓨터의 Codex가 OpenA
 
 ## 설치
 
+### Homebrew로 설치
+
+맥에서 권장하는 방법임. [Homebrew](https://brew.sh/)가 없으면 터미널에서 아래 명령으로 먼저 설치하고, 끝에 나오는 「Next steps」의 명령까지 실행함
+
+```sh
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+```
+
+이어서 앱을 설치함. 서명이 없는 앱이라 처음 열기 전에 둘째 명령을 한 번 실행함. 이 명령은 macOS의 확인 절차를 건너뛰므로 이 방법으로 받은 앱에만 써야 함
+
+```sh
+brew install --cask leekh4232/tap/hossam-idea-board
+xattr -dr com.apple.quarantine "/Applications/Hossam Idea Board.app"
+```
+
+직접 받은 앱이 「응용 프로그램」 폴더에 있으면 설치가 멈춤. 앱을 끝내고 휴지통으로 옮긴 뒤 다시 설치함. 설정은 남음
+
+### Scoop으로 설치
+
+윈도우에서 권장하는 방법임. [Scoop](https://scoop.sh/)이 없으면 PowerShell을 관리자 권한이 아닌 보통 창으로 열어 먼저 설치함. 첫 줄은 내 계정에서 설치 스크립트를 실행할 수 있게 하는 설정임
+
+```powershell
+Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
+Invoke-RestMethod -Uri https://get.scoop.sh | Invoke-Expression
+```
+
+이어서 앱 목록을 추가하고 앱을 설치함. 목록을 받을 때 Git이 필요하며, 이미 있으면 첫 줄은 건너뜀. 설치한 앱은 시작 메뉴의 「Scoop Apps」에서 엶
+
+```powershell
+scoop install git
+scoop bucket add hossam https://github.com/leekh4232/scoop-bucket
+scoop install hossam/hossam-idea-board
+```
+
+설치 파일로 이미 설치했다면 Windows 설정의 앱 목록에서 먼저 제거함. 앱 데이터를 함께 지우는 항목은 고르지 않음. 제거하지 않으면 Scoop 설치가 멈춤
+
+### 업데이트와 삭제
+
+- 맥 업데이트: 앱 안의 자동 업데이트
+- 맥 삭제: `brew uninstall --cask hossam-idea-board`
+- 윈도우 업데이트: 앱을 완전히 끝낸 뒤 `scoop update`, `scoop update hossam-idea-board` 실행. 앱 안의 자동 업데이트도 가능
+- 윈도우 삭제: `scoop uninstall hossam-idea-board`
+
+지우기 전에 앱을 끝냄. 설정은 지워지지 않음
+
+### 직접 받은 파일의 경고
+
 이 앱에는 Apple이나 Microsoft가 확인하는 유료 서명이 없어, 처음 열 때 경고가 뜸. 이 저장소에서 받은 파일일 때만 아래 방법으로 열어야 함
 
-### 맥
+### 맥에서 직접 내려받기
 
 1. dmg 파일을 열고 「Hossam Idea Board」를 「응용 프로그램」 폴더로 이동
 2. 앱을 한 번 열고, 경고 창이 뜨면 휴지통으로 옮기지 않고 닫기
@@ -191,7 +229,7 @@ Codex를 고르면 사용량을 조회할 때도 이 컴퓨터의 Codex가 OpenA
 
 「그래도 열기」는 앱을 열려고 한 뒤 약 1시간 동안만 보임. 한 번 허용한 앱은 다음부터 바로 열림. 자세한 내용은 [Apple 지원 문서](https://support.apple.com/ko-kr/102445)에 있음
 
-### 윈도우
+### 윈도우에서 직접 내려받기
 
 1. 이름이 `-setup.exe`로 끝나는 설치 파일 실행
 2. 「Windows의 PC 보호」 창이 뜨면 「추가 정보」를 누른 뒤 「실행」 선택

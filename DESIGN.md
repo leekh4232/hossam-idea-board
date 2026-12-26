@@ -641,7 +641,7 @@ Codex의 형식은 2026-12-24에 공개 소스(`codex-rs/protocol`, `codex-rs/ro
 
 ### 도움말
 
-「사용법」을 누르면 `https://hib.hossam.kr/manual.html`을 기본 브라우저로 엶. 주소는 `src-tauri/src/feedback.rs`의 `MANUAL_PAGE` 하나에만 둠
+「사용법」을 누르면 `https://hossam.kr/apps/hossam-idea-board/manual.html`을 기본 브라우저로 엶. 주소는 `src-tauri/src/feedback.rs`의 `MANUAL_PAGE` 하나에만 둠
 
 - 맥: 메뉴 막대의 「도움말」과 「설정」의 「도움말」
 - 윈도우: 메뉴 막대가 없어 「설정」의 「도움말」에만 있음
@@ -1119,7 +1119,7 @@ npm run build
 - 업데이트 서명 키: 공개 키는 `src-tauri/tauri.conf.json`의 `plugins.updater.pubkey`, 개인 키와 암호는 GitHub Actions 비밀값 `TAURI_SIGNING_PRIVATE_KEY`와 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. 원본은 Mac Studio의 `~/.tauri/hossam-idea-board.key`와 `.key.password`에 있음. 셋 가운데 하나라도 없으면 배포 빌드가 시작하자마자 멈춤. 서명한 키가 공개 키와 달라도 공개하지 않음
 - 키를 잃었을 때: 이미 설치된 앱은 새 키로 서명한 버전을 받아들이지 않아, 모든 사용자가 직접 내려받아 다시 설치해야 함
 - 버전을 적는 곳: `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`
-- 소개 페이지: `docs/`를 GitHub Pages로 https://hib.hossam.kr 에 공개함
+- 소개 페이지: https://hossam.kr/apps/hossam-idea-board/ , 원본은 hossam-main 저장소의 `apps/hossam-idea-board/`
 
 ### 윈도우에서 다른 점
 

@@ -1,7 +1,7 @@
 # Hossam Idea Board
 
-- 소개 페이지: [hib.hossam.kr](https://hib.hossam.kr)
-- 사용법: [hib.hossam.kr/manual.html](https://hib.hossam.kr/manual.html)
+- 소개 페이지: [hossam.kr/apps/hossam-idea-board/](https://hossam.kr/apps/hossam-idea-board/)
+- 사용법: [hossam.kr/apps/hossam-idea-board/manual.html](https://hossam.kr/apps/hossam-idea-board/manual.html)
 - 맥용 내려받기: [hossam-idea-board-macos-arm64.dmg](https://github.com/leekh4232/hossam-idea-board/releases/latest/download/hossam-idea-board-macos-arm64.dmg)
 - 윈도우용 내려받기: [hossam-idea-board-windows-x64-setup.exe](https://github.com/leekh4232/hossam-idea-board/releases/latest/download/hossam-idea-board-windows-x64-setup.exe)
 

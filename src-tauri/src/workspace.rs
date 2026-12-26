@@ -295,7 +295,7 @@ fn make_folder(parent: &Path, title: &str) -> Result<PathBuf, String> {
     for n in 1.. {
         let path = parent.join(if n == 1 { name.clone() } else { format!("{name} {n}") });
         // 윈도우의 경로는 기본 260자까지다. 안에 만들 가장 긴 이름의 몫을 남긴다.
-        if cfg!(windows) && path.as_os_str().len() > 150 {
+        if cfg!(windows) && too_long(&path) {
             return Err("폴더의 경로가 너무 길어 윈도우에서 쓸 수 없습니다. 더 짧은 위치를 골라 주세요.".into());
         }
         match fs::create_dir(&path) {
@@ -305,6 +305,10 @@ fn make_folder(parent: &Path, title: &str) -> Result<PathBuf, String> {
         }
     }
     unreachable!()
+}
+
+fn too_long(path: &Path) -> bool {
+    path.to_string_lossy().encode_utf16().count() > 150
 }
 
 /// 윈도우에서 쓸 수 없는 글자와 이름을 바꾼다. 화면의 fileName(ui/export.js)과 같은 규칙이다.
@@ -884,5 +888,11 @@ mod tests {
         for (title, name) in [("봄 특강: 기획?", "봄 특강 기획"), ("...", "새 대화"), ("CON", "_CON"), ("com1.txt", "_com1.txt"), ("comet", "comet")] {
             assert_eq!(folder_name(title), name);
         }
+    }
+
+    #[test]
+    fn a_korean_path_is_measured_the_way_windows_does() {
+        assert!(!too_long(Path::new(&"가".repeat(150))));
+        assert!(too_long(Path::new(&"가".repeat(151))));
     }
 }

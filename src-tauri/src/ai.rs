@@ -882,10 +882,12 @@ fn read_codex<T: DeserializeOwned>(stdout: &str) -> Result<T, String> {
 fn explain(ai: Ai, detail: &str, stderr: &str) -> Failure {
     let lower = format!("{detail}\n{stderr}").to_lowercase();
     let has = |words: &[&str]| words.iter().any(|word| lower.contains(word));
+    // 번호나 글자 수의 일부가 우연히 같을 수 있어, 따로 적힌 숫자만 응답 번호로 본다.
+    let status = |code: &str| lower.split(|c: char| !c.is_alphanumeric()).any(|word| word == code);
     let label = ai.label();
-    if has(&["not logged in", "please run /login", "codex login", "401", "unauthorized", "authentication"]) {
+    if has(&["not logged in", "please run /login", "codex login", "unauthorized", "authentication"]) || status("401") {
         Failure::login(ai)
-    } else if has(&["usage limit", "rate limit", "hit your limit", "limit reached", "429"]) {
+    } else if has(&["usage limit", "rate limit", "hit your limit", "limit reached"]) || status("429") {
         Failure { kind: FailKind::Limit, text: format!("{label}의 사용 한도에 도달했습니다.") }
     } else {
         let filled = |line: &&str| !line.trim().is_empty();
@@ -906,5 +908,15 @@ mod tests {
         let failed = "{\"type\":\"system\",\"uuid\":\"401\"}\n{\"type\":\"result\",\"is_error\":true,\"result\":\"limit reached\"}";
         assert_eq!(read_claude::<Value>(failed), Err("limit reached".into()));
         assert_eq!(read_claude::<Value>("{\"type\":\"system\",\"uuid\":\"401\"}\n멈춤"), Err("멈춤".into()));
+    }
+
+    #[test]
+    fn a_number_inside_another_is_not_a_status() {
+        let kind = |text: &str| explain(Ai::Claude, text, "").kind;
+        assert!(matches!(kind("API Error: 401 {\"type\":\"error\"}"), FailKind::Login));
+        assert!(matches!(kind("status=429"), FailKind::Limit));
+        for text in ["request req_84015 failed", "id 7f3e4290-1c", "14012 tokens"] {
+            assert!(!matches!(kind(text), FailKind::Login | FailKind::Limit), "{text}");
+        }
     }
 }

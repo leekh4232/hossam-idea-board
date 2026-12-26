@@ -87,6 +87,7 @@ pub fn explain(path: &Path, e: &io::Error) -> String {
 pub fn plain(path: &Path) -> PathBuf {
     let text = path.to_string_lossy();
     match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.starts_with(r"UNC\") => PathBuf::from(format!(r"\{}", &rest[3..])),
         Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
         _ => path.to_path_buf(),
     }
@@ -125,5 +126,12 @@ mod tests {
         fs::remove_dir_all(&top).unwrap();
         assert_eq!(opened, [true, false, false, false]);
         assert_eq!(kept, [false, true]);
+    }
+
+    #[test]
+    fn windows_prefixes_are_not_shown() {
+        for (from, to) in [(r"\\?\C:\글\a.md", r"C:\글\a.md"), (r"\\?\UNC\서버\글\a.md", r"\\서버\글\a.md"), (r"\\서버\글", r"\\서버\글"), ("/글/a.md", "/글/a.md")] {
+            assert_eq!(plain(Path::new(from)), PathBuf::from(to));
+        }
     }
 }

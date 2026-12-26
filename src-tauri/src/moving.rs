@@ -145,6 +145,7 @@ pub fn save_as_old(app: AppHandle, id: String) -> Result<(), String> {
     let new = workspace::new_id();
     for mut source in source::all_sources(&app, &id)?.items {
         source.blocked = None;
+        source.seen.clear();
         store::save(&old_dir(&app, SOURCES, &new)?.join(format!("{}.json", source.id)), &source)?;
     }
     // 앞 버전은 편집본의 글을 JSON에서 읽는다.

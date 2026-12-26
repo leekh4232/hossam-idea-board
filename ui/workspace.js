@@ -178,6 +178,10 @@ async function settleClash(id, file) {
   try { if (kept === 'mine') await saveOver(id, mine); } catch (e) { say(String(e), 15000); }
   await reload(id);
 }
+// 자료, 정리, 기억이 다른 곳에서도 바뀌었을 때. 고른 쪽(folder나 mine)을 준다.
+const settleCopy = (what, file) => choose(`${what} 다른 곳에서도 바뀌었습니다`, [
+  `이 화면의 것은 「idea-board/${file}」로 따로 저장했습니다. 어느 쪽을 쓸지 골라 주세요. 이 화면의 것을 고르면 폴더에 있던 것을 같은 자리에 사본으로 남깁니다.`,
+], [['folder', '폴더에 있는 것 쓰기'], ['mine', '이 화면의 것 쓰기']]);
 async function saveOver(id, topic) {
   const result = await invoke('save_topic', { id, topic, removed: [], force: true });
   if (result.rescued) throw result.rescued;

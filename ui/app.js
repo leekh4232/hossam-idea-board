@@ -993,10 +993,14 @@ async function keepMemory() {
     } catch (e) { if (talk === mine) say(`앞의 문답을 이어 적지 못해 앞의 기억을 그대로 씁니다. ${asFailure(e).text}`, 8000); return; }
   }
 }
-async function saveMemory(text, count) {
-  const mine = talk;
+async function saveMemory(text, { count, seen }) {
+  const mine = talk, args = { topic: cur, text, count, seen };
   try {
-    const memory = await invoke('save_memory', { topic: cur, text, count });
+    let { ok: memory, conflict } = await invoke('save_memory', { ...args, force: false });
+    if (conflict) {
+      if (await settleCopy('오래된 문답의 기억이', conflict) === 'folder') { if (talk === mine) { delete mine.memoryDraft; await loadMemory(); } return; }
+      memory = (await invoke('save_memory', { ...args, force: true })).ok;
+    }
     if (talk !== mine) return;
     mine.memory = memory; delete mine.memoryDraft; renderTalk();
     say(memory.text ? '고친 기억을 다음 질문부터 보냅니다' : '기억을 지웠습니다. 다음 질문부터 최근 문답 5개만 보내고, 앞으로 나눌 문답부터 새로 이어 적습니다', 8000);
@@ -1009,8 +1013,10 @@ function memoryEl() {
   if (!memory || !memory.text) return [];
   const body = make('div'), text = make('textarea', 'find'), row = make('div', 'row');
   Object.assign(text, { value: draft().text, spellcheck: false }); text.setAttribute('aria-label', '오래된 문답의 기억');
-  text.oninput = () => { mine.memoryDraft = { text: text.value, count: draft().count }; };
-  row.append(button('btn', '고친 기억 저장', () => { if (text.value.trim()) saveMemory(text.value, draft().count); else say('비우려면 「기억 지우기」를 눌러 주세요'); }), button('btn', '기억 지우기', () => saveMemory('', memory.count)));
+  // 고치는 동안 앱이 뒤에 붙인 것은 충돌이 아니므로 표시만 새것으로 바꾼다. 앞의 글까지 바뀌었으면 다른 곳에서 고친 것이라 앞의 표시로 둔다.
+  const base = () => { const { count, from = memory.text, seen = memory.seen } = draft(); return { count, from, seen: memory.text.startsWith(from) ? memory.seen : seen }; };
+  text.oninput = () => { mine.memoryDraft = { ...base(), text: text.value }; };
+  row.append(button('btn', '고친 기억 저장', () => { if (text.value.trim()) saveMemory(text.value, base()); else say('비우려면 「기억 지우기」를 눌러 주세요'); }), button('btn', '기억 지우기', () => saveMemory('', memory)));
   body.append(make('small', '', `앞의 문답 ${memory.count}개를 작은 모델이 줄여 적었습니다. 틀릴 수 있으니 고치거나 지워 주세요. 문답이 쌓이면 새로 적은 글만 뒤에 더하고, 적힌 글은 바꾸지 않습니다. 질문을 만들 때 오래된 문답 대신 함께 보내므로, 글이 길수록 AI 사용량이 늘어납니다. 자료를 보낸 질문은 답만 담았습니다.`), text, row);
   return [fold('basis memory', 'memory', '오래된 문답의 기억', body)];
 }

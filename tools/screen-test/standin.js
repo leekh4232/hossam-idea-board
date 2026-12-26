@@ -50,16 +50,16 @@ const Excerpt = struct({ id: text, kind: one('text', 'note', 'code', 'output'), 
 const Chat = struct({ service: option(one('ChatGPT', 'Claude', 'Claude Code', 'Codex')), time: option(u64) });
 const InFolder = struct({ root: text, path: text });
 const Origin = struct({ from: one('file', 'url', 'paste'), format: text, at: text, folder: omitted(InFolder) });
-const Source = struct({ id: text, origin: or(Origin, { from: 'paste', format: '', at: '' }), alias: text, using: yes, read_at: u64, notes: or(list(text), []), pieces: list(Excerpt), chat: omitted(Chat), blocked: omitted(text) });
+const Source = struct({ id: text, origin: or(Origin, { from: 'paste', format: '', at: '' }), alias: text, using: yes, read_at: u64, notes: or(list(text), []), pieces: list(Excerpt), chat: omitted(Chat), blocked: omitted(text), seen: or(text, '') });
 const Seen = struct({ source: text, piece: text, name: text, place: text, text, who: WHO });
 const Passage = struct({ source: text, name: text, place: text, text, who: WHO });
 const KIND = one('prompt', 'doc', 'slides', 'deck');
-const Draft = struct({ id: text, kind: KIND, title: text, made_at: u64, ai: AI, text, sent: list(Passage), groups: list(text), board: text });
+const Draft = struct({ id: text, kind: KIND, title: text, made_at: u64, ai: AI, text, sent: list(Passage), groups: list(text), board: text, seen: or(text, '') });
 const Head = struct({ file: text, at: u64, service: one('ChatGPT', 'Claude'), title: text, time: option(u64) });
 const Found = struct({ sort: one('idea', 'decision', 'suggestion', 'question'), text, basis: list(u64), outdated: or(yes, false) });
 const Dropped = struct({ step: u64, item: u64, outdated: yes });
 const Step = struct({ first: u64, last: u64, parts: list(u64), found: option(list(Found)), lost: or(u64, 0), dropped: option(list(Dropped)), ai: option(AI) });
-const Digest = struct({ id: text, made_at: u64, sent: list(Passage), steps: list(Step) });
+const Digest = struct({ id: text, made_at: u64, sent: list(Passage), steps: list(Step), seen: or(text, '') });
 const any = v => v;
 // 견줄 Rust 구조체. --check에서 칸 이름이 같은지 본다.
 const SHAPES = {
@@ -106,10 +106,11 @@ class Standin {
   // picks: 파일 고르기의 답, pastes: 붙여 넣은 글 -> 조각, bundle: AI 대화 고르기에서 늘 고르는 묶음 { name, skipped, chats: [{ head, notes, pieces }] }
   // mishaps: 정리와 아이디어의 호출에 차례로 일어날 일. 'hold'는 멈출 때까지(20초 안에) 답하지 않고, 그 밖의 글은 그 까닭으로 실패한다.
   constructor({ answers, picks = [], pastes = new Map(), bundle = null, wait = 400 }) {
-    Object.assign(this, { answers, picks, pastes, bundle, mishaps: [], stopped: new Set(), wait, disk: new Map(), times: new Map(), fresh: new Map(), log: [], lastId: 0, picked: null, saved: [] });
+    Object.assign(this, { answers, picks, pastes, bundle, mishaps: [], stopped: new Set(), wait, disk: new Map(), times: new Map(), fresh: new Map(), log: [], copies: [], problems: [], broken: null, lastId: 0, picked: null, saved: [] });
   }
   put(file, data) { this.disk.set(file, JSON.stringify(data)); this.times.set(file, Date.now()); }
   get(file) { return this.disk.has(file) ? JSON.parse(this.disk.get(file)) : null; }
+  seenIn(file) { return this.disk.has(file) ? marked(this.get(file)).seen : ''; }
   kept(folder, topic) { return [...this.disk.keys()].filter(f => f.startsWith(`${folder}/${topic}/`)).sort().map(f => this.get(f)); }
   file(folder, ...ids) { for (const id of ids) if (!/^[A-Za-z0-9-]+$/.test(id)) throw new Error(`번호가 올바르지 않습니다. ${id}`); return `${folder}/${ids.join('/')}`; }
   allowed(topic, ai) {
@@ -139,6 +140,14 @@ class Standin {
     this.fresh.set(id, origin);
     return { id, origin, alias: tidy(hide(name), 120), using: true, read_at, notes, pieces: pieces.map((p, n) => ({ id: `p${n + 1}`, ...p, picked: p.kind === 'note' || !!p.who, edit: null, allowed: [] })), ...(chat ? { chat } : {}) };
   }
+  // 바깥에서 바뀌었으면 화면의 것을, force이면 폴더에 있던 것을 사본으로 남긴다. 덮어쓰지 않았으면 그 사본의 이름을 준다.
+  clash(file, mine, force = false) {
+    const now = this.get(file), seen = mine.seen || '';
+    if ((now ? marked(now).seen : '') === seen) return null;
+    const copy = `${file.split('/')[0]}/${file.split('/').pop()}.conflict-${this.copies.length + 1}.json`;
+    this.copies.push({ name: copy, data: force ? now : bare(mine) });
+    return force ? null : copy;
+  }
   // 화면이 부른 것. 받은 것과 돌려준 것을 기록한다. 실패는 앱처럼 까닭만 돌려준다.
   async invoke(command, raw) {
     const entry = { command, args: raw }; this.log.push(entry);
@@ -150,6 +159,8 @@ class Standin {
     } catch (e) { entry.error = e.reason || String(e.message || e); return { err: entry.error }; }
   }
 }
+// 앱처럼 파일에는 적지 않고 읽어 줄 때만 붙이는 표시(store.rs의 mark)
+const bare = ({ seen, ...data }) => data, marked = data => ({ ...bare(data), seen: JSON.stringify(bare(data)) });
 const refuse = reason => { throw Object.assign(new Error(), { reason }); };
 const failure = reason => refuse({ kind: 'other', text: reason });
 const later = ms => new Promise(done => setTimeout(done, ms));
@@ -171,7 +182,7 @@ const cite = (passages, basis) => {
 const command = (fields, run) => Object.assign(run, { shape: struct(fields) });
 const COMMANDS = {
   move_old_board: command({}, () => null),
-  load_settings: command({}, function () { return { data: this.get('settings'), kept: null }; }),
+  load_settings: command({}, function () { return { data: this.get('settings'), kept: this.broken }; }),
   save_settings: command({ settings: Settings }, function ({ settings }) { this.put('settings', settings); }),
   installed_ais: command({}, () => { const ready = { place: '/ai', version: '9.9.9', older_than: null, login: true, method: null, plan: null }; return { claude: ready, codex: ready }; }),
   read_usage: command({ ai: AI }, () => ({ at: Date.now(), windows: [{ name: '5시간', used_percent: 25, resets_at: null, state: null }] })),
@@ -181,7 +192,7 @@ const COMMANDS = {
       return { id: f.slice(7), title: t.title, answers: t.talk ? t.talk.turns.length : 0, modified: this.times.get(f), text: texts.join('\n') };
     });
     topics.forEach(t => Object.assign(t, { path: `/시험/${t.title}`, missing: null }));
-    return { topics: topics.sort((a, b) => b.modified - a.modified), last: topics.length ? topics[0].id : null, parent: '/시험' };
+    return { topics: topics.sort((a, b) => b.modified - a.modified), last: topics.length ? topics[0].id : null, parent: '/시험', problems: this.problems.splice(0) };
   }),
   check_topic: command({ id: text }, async function ({ id }) { return (await COMMANDS.list_topics.call(this)).topics.find(t => t.id === id) || refuse('주제 파일이 없습니다.'); }),
   // 앱처럼 기본값인 칸은 적지 않은 채로 준다. 앞의 문답은 나누지 않고 모두 준다.
@@ -196,7 +207,14 @@ const COMMANDS = {
   old_topics: command({}, () => ({ topics: [], problems: [] })),
   save_typing: command({ topic: text, id: text, data: any }, () => null),
   load_pastes: command({ topic: text }, () => ({ items: [], problems: [] })),
-  load_memory: command({ topic: text }, () => ({ text: '', count: 0, due: false })),
+  load_memory: command({ topic: text }, function ({ topic }) { return { due: false, ...marked(this.get(this.file('memory', topic)) || { text: '', count: 0 }) }; }),
+  save_memory: command({ topic: text, text, count: u64, seen: text, force: yes }, function ({ topic, text: said, count, seen, force }) {
+    const file = this.file('memory', topic), copy = this.clash(file, { text: said, count, seen }, force);
+    if (copy) return { conflict: copy };
+    this.put(file, { text: said, count }); return { ok: { due: false, ...marked(this.get(file)) } };
+  }),
+  watch_close: command({ screen: any }, () => null),
+  answer_close: command({ step: one('heard', 'ask', 'close') }, () => null),
   check_update: command({}, () => ({ current: '0.0.0', update: null })),
   find_past: command({ search: u64, topic: text, words: text }, () => []),
   stop_past: command({ search: u64 }, () => null),
@@ -242,11 +260,12 @@ const COMMANDS = {
   }),
   plan_digest: command({ topic: text, id: text }, function ({ topic, id }) {
     const sent = this.chatPassages(topic, id);
-    return sent.length ? { id, made_at: Date.now(), sent, steps: planSteps(sent) } : refuse('고른 발화가 없습니다.');
+    return sent.length ? { id, made_at: Date.now(), sent, steps: planSteps(sent), seen: this.seenIn(this.file('digests', topic, id)) } : refuse('고른 발화가 없습니다.');
   }),
   // 대역의 답은 규칙에 맞는 것만 주므로, AI의 갈래와 번호를 바로잡는 규칙(digest.rs의 settle, merge)은 옮기지 않았다.
   run_digest: command({ ai: AI, call: u64, topic: text, digest: Digest }, async function ({ ai, call, topic, digest }, entry) {
-    const n = digest.steps.findIndex(s => !s.found); if (n < 0) return digest;
+    const n = digest.steps.findIndex(s => !s.found); if (n < 0) return { ok: digest };
+    const file = this.file('digests', topic, digest.id), early = this.clash(file, digest); if (early) return { conflict: [early, bare(digest)] };
     const step = digest.steps[n], sent = digest.sent.slice(step.first - 1, step.last);
     this.checkAllowed(topic, digest.id, ai, sent);
     if (!step.parts.length) {
@@ -259,8 +278,13 @@ const COMMANDS = {
       const used = new Set(merged.flatMap(m => m.from));
       step.dropped = from.map((at, k) => ({ ...at, id: k + 1 })).filter(({ id }) => !used.has(id)).map(({ id, ...at }) => ({ ...at, outdated: outdated.includes(id) })); step.lost = step.dropped.length;
     }
-    step.ai = ai; this.put(this.file('digests', topic, digest.id), digest);
-    return digest;
+    step.ai = ai;
+    const copy = this.clash(file, digest); if (copy) return { conflict: [copy, bare(digest)] };
+    this.put(file, bare(digest)); return { ok: marked(digest) };
+  }),
+  save_digest: command({ topic: text, digest: Digest }, function ({ topic, digest }) {
+    const file = this.file('digests', topic, digest.id); this.clash(file, { ...digest, seen: '' }, true);
+    this.put(file, bare(digest)); return { ok: marked(digest) };
   }),
   imagine: command({ ai: AI, call: u64, topic: text, id: text, step: u64, question: u64, answer: text, title: option(text), board: any }, async function ({ ai, call, topic, id, step, question, answer, title, board }, entry) {
     const digest = this.get(this.file('digests', topic, id)) || failure('정리한 것이 없습니다.');
@@ -268,19 +292,24 @@ const COMMANDS = {
     this.checkAllowed(topic, id, ai, digest.sent);
     return this.answer('imagine', call, { question: asked.text, answer, lines: numbered(asked.basis.map(n => digest.sent[n - 1])), context: found.map(({ sort, text: said }) => ({ sort, text: said })), topic: title, board }, entry);
   }),
-  list_digests: command({ topic: text }, function ({ topic }) { return { items: this.kept('digests', topic), problems: [] }; }),
-  list_drafts: command({ topic: text }, function ({ topic }) { return { items: this.kept('drafts', topic), problems: [] }; }),
-  save_draft: command({ topic: text, draft: Draft }, function ({ topic, draft }) { this.put(this.file('drafts', topic, draft.id), draft); }),
-  delete_draft: command({ topic: text, id: text }, function ({ topic, id }) { this.disk.delete(this.file('drafts', topic, id)); }),
+  list_digests: command({ topic: text }, function ({ topic }) { return { items: this.kept('digests', topic).map(marked), problems: [] }; }),
+  list_drafts: command({ topic: text }, function ({ topic }) { return { items: this.kept('drafts', topic).map(marked), problems: [] }; }),
+  save_draft: command({ topic: text, draft: Draft }, function ({ topic, draft }) { this.put(this.file('drafts', topic, draft.id), bare(draft)); return { seen: marked(draft).seen, aside: null }; }),
+  delete_draft: command({ topic: text, id: text, seen: text }, function ({ topic, id, seen }) { if (this.seenIn(this.file('drafts', topic, id)) !== seen) refuse('다른 곳에서 고친 편집본이라 지우지 않았습니다.'); this.disk.delete(this.file('drafts', topic, id)); }),
   pick_source: command({ topic: text }, function () { const p = this.picks.shift(); return p ? { added: [this.add(p.origin, p.name, p.pieces)], known: [], missed: [] } : null; }),
   paste_source: command({ name: text, text }, function ({ name, text: pasted }) {
     const pieces = this.pastes.get(pasted.trim()) || refuse('대역이 모르는 글입니다.');
     return this.add({ from: 'paste', format: /^#/m.test(pasted) ? 'md' : 'txt', at: '' }, name.trim() || '붙여 넣은 글', pieces);
   }),
-  list_sources: command({ topic: text }, function ({ topic }) { return { items: this.kept('sources', topic), problems: [] }; }),
+  list_sources: command({ topic: text }, function ({ topic }) { return { items: this.kept('sources', topic).map(marked), problems: [] }; }),
   list_folders: command({ topic: text }, () => ({ items: [], problems: [] })),
   hide_in: command({ texts: list(text) }, ({ texts }) => texts.map(hide)),
-  save_source: command({ topic: text, source: Source }, function ({ topic, source }) {
+  load_source: command({ topic: text, id: text }, function ({ topic, id }) { return marked(this.get(this.file('sources', topic, id)) || refuse('보관한 사본이 없습니다.')); }),
+  delete_source: command({ topic: text, id: text, seen: text }, function ({ topic, id, seen }) {
+    const file = this.file('sources', topic, id); if (this.seenIn(file) !== seen) refuse('다른 곳에서 바뀐 자료라 지우지 않았습니다. 바뀐 내용을 다시 읽었으니 확인한 뒤 다시 지워 주세요.');
+    this.disk.delete(file); this.disk.delete(this.file('digests', topic, id));
+  }),
+  save_source: command({ topic: text, source: Source, copy: option(yes), force: yes }, function ({ topic, source, force }) {
     const file = this.file('sources', topic, source.id), origin = this.fresh.get(source.id), old = origin ? null : this.get(file) || refuse('보관한 사본이 없습니다.');
     source.alias = tidy(hide(source.alias), 120);
     for (const { edit } of source.pieces) if (edit) { edit.place = hide(edit.place); edit.text = hide(edit.text); }
@@ -290,8 +319,9 @@ const COMMANDS = {
       p.allowed = was ? was.allowed : [];
     }
     source.origin = origin || old.origin;
-    this.put(file, source); this.fresh.delete(source.id);
-    return source;
+    const copy = old && this.clash(file, source, force); if (copy) return { conflict: copy };
+    this.put(file, bare(source)); this.fresh.delete(source.id);
+    return { ok: marked(source) };
   }),
   allow_sources: command({ topic: text, ai: AI, seen: list(Seen) }, function ({ topic, ai, seen }) {
     const sources = this.kept('sources', topic); let matched = 0;
@@ -301,7 +331,7 @@ const COMMANDS = {
     }
     if (matched !== seen.length) refuse('보관한 발췌가 화면에 보인 것과 달라 확인을 저장하지 않았습니다. 다시 열어 확인해 주세요.');
     for (const s of sources) this.put(this.file('sources', topic, s.id), s);
-    return sources;
+    return sources.map(marked);
   }),
   pick_export: command({ name: text, kind: text }, function ({ name, kind }) { this.picked = `${name}.${kind}`; return true; }),
   write_export: function (raw) {
@@ -319,5 +349,5 @@ const COMMANDS = {
   },
 };
 // 이 흐름에서 쓰지 않아 대역에 없는 명령
-const LEFT_OUT = ['ask_ai', 'fetch_source', 'reread_source', 'delete_source', 'paste_chat', 'open_feedback', 'save_feedback', 'feedback_login', 'send_feedback', 'cancel_feedback', 'sign_out_feedback', 'open_feedback_page', 'open_manual', 'pick_folder', 'scan_folder', 'forget_folder', 'read_folder_file', 'search_folder', 'plan_deck', 'continue_deck', 'split_deck'];
+const LEFT_OUT = ['ask_ai', 'fetch_source', 'reread_source', 'paste_chat', 'open_feedback', 'save_feedback', 'feedback_login', 'send_feedback', 'cancel_feedback', 'sign_out_feedback', 'open_feedback_page', 'open_manual', 'pick_folder', 'scan_folder', 'forget_folder', 'read_folder_file', 'search_folder', 'plan_deck', 'continue_deck', 'split_deck'];
 module.exports = { Standin, SHAPES, COMMANDS, LEFT_OUT, WITHHELD, ROOT, read };

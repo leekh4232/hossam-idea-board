@@ -77,6 +77,14 @@ async function startDigest(plan, ai, seen) {
   toDigest(plan); if (isWhole(plan)) return;
   follows.delete(plan.id); runDigest(plan, ai);
 }
+// 정리가 다른 곳에서도 바뀌었으면 고르게 한다. other이면 화면의 것 대신 폴더에 있던 것이다.
+async function settleDigest(topic, { ok, conflict }) {
+  if (ok) return { digest: ok };
+  const [file, mine] = conflict;
+  if (await settleCopy('이 정리가', file) === 'mine') return settleDigest(topic, await invoke('save_digest', { topic, digest: mine }));
+  const { items } = await invoke('list_digests', { topic });
+  return { digest: items.find(d => d.id === mine.id) || mine, other: true };
+}
 // 남은 단계를 하나씩 부른다. 끝난 단계는 앱이 바로 보관한다. 멈추거나 실패하면 거기서 끝내고 저절로 다시 부르지 않는다.
 async function runDigest(digest, ai) {
   const topic = cur, total = digest.steps.length;
@@ -84,11 +92,12 @@ async function runDigest(digest, ai) {
     const now = digest, step = leftSteps(now)[0], call = nextCall();
     const next = await work(`${ai}가 정리하는 중입니다. ${stepName(now, step)}, 호출 ${total}번 가운데 ${now.steps.indexOf(step) + 1}번째`, false, () => {
       calls++; renderTalk();
-      return invoke('run_digest', { ai, call, topic, digest: now }).catch(e => { throw `${asFailure(e).text} 끝난 단계는 그대로 남아 있습니다.`; });
+      return invoke('run_digest', { ai, call, topic, digest: now }).catch(e => { throw `${asFailure(e).text} 끝난 단계는 그대로 남아 있습니다.`; }).then(result => settleDigest(topic, result));
     }, () => stopCall(call));
     if (!next) return;
-    digest = next; digests.set(digest.id, digest);
+    digest = next.digest; digests.set(digest.id, digest);
     if (panel.name === 'digest') Object.assign(panel, { digest, chosen: new Set() });
+    if (next.other) { renderSheet(); return say('폴더에 있는 정리를 다시 읽었습니다', 6000); }
     // 보내도 된다는 확인은 AI마다 받으므로, 다른 AI로 바꿨으면 다음 단계는 사람이 이어 갈 때 부른다.
     if (conf.ai !== ai && !isWhole(digest)) { renderSheet(); return say(`AI를 바꿔 여기까지만 정리했습니다. 「이어서 정리하기」를 누르면 ${conf.ai}로 이어 갑니다`, 8000); }
   }
@@ -164,7 +173,7 @@ async function addAnswer(d, form) {
   const lines = form.answer.split(/\r?\n/).map(s => s.trim()).filter(Boolean), { text } = askedOf(d, form).found;
   if (form.to === 'new') {
     if (!await newTopic(text.slice(0, 40))) return;
-    openSheet(false); ans.value = ''; state.title = text.length > 40 ? text.slice(0, 40) + '…' : text;
+    openSheet(false); ans.value = '';
   } else save();
   putInGroup(LOOSE_GROUP, lines.map(newItem)); form.answer = '';
   render(); renderTalk(true); fit(); renderSheet();

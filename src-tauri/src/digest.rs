@@ -11,6 +11,7 @@ use crate::source;
 use crate::store::{self, Kept};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::path::Path;
 use std::time::Duration;
 use tauri::AppHandle;
 
@@ -99,6 +100,17 @@ pub struct Digest {
     made_at: u64,
     sent: Vec<Passage>,
     steps: Vec<Step>,
+    /// 읽었을 때의 표시(store.rs의 mark). 화면이 그대로 돌려준다.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    seen: String,
+}
+
+/// 정리를 저장한 결과. 바깥에서도 바뀌었으면 덮어쓰지 않고 이 이름으로 옆에 두었다. 사람이 이쪽을 고르면 뒤의 것을 save_digest로 쓴다.
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Ran {
+    Ok(Digest),
+    Conflict(String, Digest),
 }
 
 #[derive(Deserialize)]
@@ -126,7 +138,49 @@ pub fn plan_digest(app: AppHandle, topic: String, id: String) -> Result<Digest, 
         return Err("고른 발화가 없습니다.".into());
     }
     let steps = plan(&sent);
-    Ok(Digest { id, made_at: source::now_millis(), sent, steps })
+    // 새로 정리하면 지금 폴더에 있는 정리를 바꾼다.
+    let seen = seen_in(&store::kept_file(&app, DIGESTS, &topic, &id)?)?;
+    Ok(Digest { id, made_at: source::now_millis(), sent, steps, seen })
+}
+
+fn load(file: &Path) -> Result<Option<Digest>, String> {
+    Ok(store::load_kept(file)?.map(marked))
+}
+
+/// 폴더에 있는 것의 표시. 없으면 비어 있다.
+fn seen_in(file: &Path) -> Result<String, String> {
+    Ok(load(file)?.map(|digest| digest.seen).unwrap_or_default())
+}
+
+fn marked(mut digest: Digest) -> Digest {
+    digest.seen.clear();
+    digest.seen = store::mark(&digest);
+    digest
+}
+
+/// 폴더의 것이 화면이 읽은 그대로일 때만 쓴다.
+fn save(file: &Path, mut digest: Digest) -> Result<Ran, String> {
+    let seen = std::mem::take(&mut digest.seen);
+    if seen_in(file)? != seen {
+        return Ok(Ran::Conflict(store::keep_copy(file, &digest)?, digest));
+    }
+    store::save(file, &digest)?;
+    Ok(Ran::Ok(marked(digest)))
+}
+
+/// 바깥에서도 바뀐 정리를 화면의 것으로 바꾼다. 폴더에 있던 것은 사본으로 남긴다.
+#[tauri::command(async)]
+pub fn save_digest(app: AppHandle, topic: String, digest: Digest) -> Result<Ran, String> {
+    replace(&store::kept_file(&app, DIGESTS, &topic, &digest.id)?, digest)
+}
+
+fn replace(file: &Path, mut digest: Digest) -> Result<Ran, String> {
+    digest.seen.clear();
+    if let Some(mut old) = load(file)? {
+        digest.seen = std::mem::take(&mut old.seen);
+        store::keep_copy(file, &old)?;
+    }
+    save(file, digest)
 }
 
 fn plan(sent: &[Passage]) -> Vec<Step> {
@@ -160,8 +214,13 @@ fn plan(sent: &[Passage]) -> Vec<Step> {
 
 /// 아직 하지 않은 첫 단계 하나를 하고 보관한다. 이 단계가 기대는 발화가 모두 이 AI로 보내도 된다고 확인된 그대로일 때만 보낸다.
 #[tauri::command]
-pub async fn run_digest(app: AppHandle, ai: Ai, call: u64, topic: String, mut digest: Digest) -> Result<Digest, Failure> {
-    let Some(n) = digest.steps.iter().position(|step| step.found.is_none()) else { return Ok(digest) };
+pub async fn run_digest(app: AppHandle, ai: Ai, call: u64, topic: String, mut digest: Digest) -> Result<Ran, Failure> {
+    let Some(n) = digest.steps.iter().position(|step| step.found.is_none()) else { return Ok(Ran::Ok(digest)) };
+    // AI를 부르기 전에도 보아, 쓰지 못할 정리에 사용량을 들이지 않는다.
+    let file = store::kept_file(&app, DIGESTS, &topic, &digest.id)?;
+    if seen_in(&file)? != digest.seen {
+        return Ok(save(&file, digest)?);
+    }
     let broken = || "정리하던 것을 읽지 못했습니다. 새로 정리해 주세요.".to_string();
     let Step { first, last, ref parts, .. } = digest.steps[n];
     let sent = first.checked_sub(1).and_then(|start| digest.sent.get(start..last)).ok_or_else(broken)?;
@@ -198,8 +257,7 @@ pub async fn run_digest(app: AppHandle, ai: Ai, call: u64, topic: String, mut di
     }
     let step = &mut digest.steps[n];
     (step.found, step.lost, step.dropped, step.ai) = (Some(found), lost, dropped, Some(ai));
-    store::save(&store::kept_file(&app, DIGESTS, &topic, &digest.id)?, &digest)?;
-    Ok(digest)
+    Ok(save(&file, digest)?)
 }
 
 fn check_allowed(app: &AppHandle, topic: &str, id: &str, ai: Ai, sent: &[Passage]) -> Result<(), String> {
@@ -309,5 +367,29 @@ pub async fn imagine(
 
 #[tauri::command(async)]
 pub fn list_digests(app: AppHandle, topic: String) -> Result<Kept<Digest>, String> {
-    store::list_kept(&store::kept_dir(&app, DIGESTS, &topic)?)
+    let Kept { items, problems } = store::list_kept(&store::kept_dir(&app, DIGESTS, &topic)?)?;
+    Ok(Kept { items: items.into_iter().map(marked).collect(), problems })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_digest_changed_elsewhere_is_not_overwritten() {
+        let dir = std::env::temp_dir().join(format!("hossam-digest-{}", std::process::id()));
+        let file = dir.join("s1.json");
+        let digest = |made_at: u64, seen: &str| Digest { id: "s1".into(), made_at, sent: Vec::new(), steps: Vec::new(), seen: seen.into() };
+        let Ran::Ok(first) = save(&file, digest(1, "")).unwrap() else { panic!("빈 자리에 쓰지 못함") };
+        let Ran::Ok(_) = save(&file, digest(2, &first.seen)).unwrap() else { panic!("읽은 그대로인데 쓰지 못함") };
+        let Ran::Conflict(name, mine) = save(&file, digest(3, &first.seen)).unwrap() else { panic!("바깥의 것을 덮음") };
+        let left = load(&file).unwrap().unwrap().made_at;
+        let Ran::Ok(_) = replace(&file, mine).unwrap() else { panic!("고른 것을 쓰지 못함") };
+        let now = load(&file).unwrap().unwrap().made_at;
+        let files = std::fs::read_dir(&dir).unwrap().count();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(name.contains("s1.conflict-"), "{name}");
+        // 화면의 것과 폴더에 있던 것이 하나씩 사본으로 남는다.
+        assert_eq!((left, now, files), (2, 3, 3));
+    }
 }

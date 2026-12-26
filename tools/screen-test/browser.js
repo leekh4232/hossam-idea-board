@@ -18,7 +18,11 @@ function serve(files) {
 const uiFile = name => { const file = path.join(ROOT, 'ui', name); return fs.existsSync(file) ? fs.readFileSync(file) : null; };
 // 화면의 코드보다 먼저 돈다. 복사는 주인의 클립보드에 닿지 않게 글만 받아 두고 성공했다고 답한다.
 function before() {
-  window.__TAURI__ = { core: { invoke: async (command, args) => {
+  // 앱이 화면을 부르는 통로. 시험이 window.__channels의 onmessage를 불러 앱이 알린 것처럼 한다.
+  window.__channels = {};
+  class Channel { toJSON() { return null; } }
+  window.__TAURI__ = { core: { Channel, invoke: async (command, args) => {
+    for (const value of Object.values(args || {})) if (value instanceof Channel) window.__channels[command] = value;
     const raw = args instanceof Uint8Array ? { bytes: [...args] } : args;
     const { ok, err } = JSON.parse(await window.__standin(command, JSON.stringify(raw === undefined ? null : raw)));
     if (err !== undefined) throw err;

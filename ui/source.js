@@ -120,7 +120,7 @@ async function addSources(text, read, onKept) {
     for (const source of added) {
       if (mine !== workRun) return null;
       try {
-        const kept = await invoke('save_source', { topic, source: { ...source, pieces: source.pieces.map(p => ({ ...p, picked: false })) }, copy: copy && source.copyable !== undefined });
+        const { kept } = await saveSource(topic, { ...source, pieces: source.pieces.map(p => ({ ...p, picked: false })) }, copy && source.copyable !== undefined);
         keptIds.push(kept.id); if (onKept) onKept(kept.id);
         // 기다리다 그만뒀어도 보관은 끝나 있으므로 목록에는 넣는다.
         if (cur === topic) putSource(kept);
@@ -213,13 +213,23 @@ async function openDetail({ id }) {
 const originNote = ({ from, format, at, copied }) => format === 'session' ? '컴퓨터에 남은 세션 기록에서 읽음' : from === 'paste' ? '붙여 넣은 글' : at + (copied ? ' (원본을 작업 폴더에 복사해 둠)' : '');
 const unitOf = source => source.chat ? '발화' : '발췌';
 const toListOf = source => source.chat ? toChats() : toList();
+// 다른 곳에서도 바뀐 자료면 고르게 한다. 폴더에 있는 것을 골랐으면 kept 대신 그 자료 전체인 other를 준다.
+async function saveSource(topic, source, copy) {
+  const save = force => invoke('save_source', { topic, source, copy, force }), { ok, conflict } = await save(false);
+  if (ok) return { kept: ok };
+  if (await settleCopy(`「${source.alias}」 자료가`, conflict) === 'mine') return { kept: (await save(true)).ok };
+  return { other: await invoke('load_source', { topic, id: source.id }) };
+}
+const briefOf = source => ({ ...source, pieces: pickedOf(source), partial: true });
 async function keep(source, copy = false) {
   const topic = cur;
-  const kept = await work('보관하는 중', false, async () => {
+  const saved = await work('보관하는 중', false, async () => {
     if (!await stored()) throw '주제를 저장하지 못해 자료도 보관하지 않았습니다.';
-    return invoke('save_source', { topic, source, copy });
+    return saveSource(topic, source, copy);
   });
-  if (!kept) return null;
+  if (!saved) return null;
+  const { kept, other } = saved;
+  if (other) { putSource(briefOf(other)); go(detailOf(other)); say('폴더에 있는 자료를 다시 읽었습니다', 6000); return null; }
   putSource(kept); renderSheet();
   return kept;
 }
@@ -248,7 +258,10 @@ async function toggleUsing(source) {
 }
 async function removeSource(source) {
   const topic = cur;
-  const done = await work('사본을 지우는 중', false, async () => { await invoke('delete_source', { topic, id: source.id }); return true; });
+  const done = await work('사본을 지우는 중', false, async () => {
+    try { await invoke('delete_source', { topic, id: source.id, seen: source.seen }); return true; }
+    catch (e) { await loadSource(source.id).then(now => { if (cur === topic) putSource(briefOf(now)); }).catch(() => {}); throw e; }
+  });
   if (!done) return;
   sources = sources.filter(s => s.id !== source.id); digests.delete(source.id); renderSheet();
   say(source.chat ? '가져온 대화와 그 정리를 지웠습니다. 원본은 그대로입니다' : '사본을 지웠습니다. ' + (source.origin.copied ? '작업 폴더에 복사했던 원본도 지웠습니다. 원래 자리의 원본과' : '원본과') + ' 보드, 화면의 대화는 그대로이고, 이 자료를 근거로 한 앞의 질문은 문장을 빼고 보냅니다', 8000);
@@ -551,9 +564,13 @@ const pickQueued = new Set();
 function savePick(source) {
   if (pickQueued.has(source)) return;
   const topic = cur; pickQueued.add(source);
-  picking = picking.then(() => { pickQueued.delete(source); return invoke('save_source', { topic, source, copy: false }); }).then(kept => {
+  picking = picking.then(() => { pickQueued.delete(source); return saveSource(topic, source, false); }).then(({ kept, other }) => {
     if (cur !== topic) return;
-    putSource(kept); renderUsingSources(); fillPick();
+    // 이 면은 연 자료를 그대로 들고 있으므로, 이어서 고를 것도 새 표시로 저장하게 한다.
+    if (kept) source.seen = kept.seen;
+    putSource(kept || briefOf(other));
+    if (other && panel.loaded) { panel.loaded.set(other.id, other); if (panel.source.id === other.id) { panel.source = other; renderSheet(); } }
+    renderUsingSources(); fillPick();
   }).catch(e => say(`고른 발췌를 보관하지 못했습니다. ${e}`, 15000));
 }
 // 한 번 연 자료는 이 면을 떠날 때까지 그대로 쓴다.

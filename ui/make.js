@@ -88,7 +88,7 @@ async function keepDrafts() {
 async function removeDraft(draft) {
   const topic = cur;
   keepNow(); await draftSaving;
-  const done = await work('편집본을 지우는 중', false, async () => { await invoke('delete_draft', { topic, id: draft.id }); return true; });
+  const done = await work('편집본을 지우는 중', false, async () => { await invoke('delete_draft', { topic, id: draft.id, seen: draft.seen }); return true; });
   if (!done) return;
   lostDrafts.delete(draft); drafts = drafts.filter(d => d !== draft); renderSheet(); say('편집본을 지웠습니다. 보드와 자료, 다른 편집본은 그대로입니다');
 }
@@ -100,8 +100,8 @@ const markOf = ({ mark, basis }) => mark === 'evidence' ? `〔원문 근거 ${ba
 const noMark = s => s.replace(/〔/g, '[').replace(/〕/g, ']');
 // Slidev는 {{ }}를 실행하고 $를 수식으로, >로 끝나는 주석을 노트의 끝으로 읽는다. 글자로만 남게 한다.
 const slideText = s => mdText(s.replace(/\{(?=\{)/g, '{ ')).replace(/\$/g, '\\$').replace(/\\?>/g, '&gt;');
-// 프롬프트는 그려 보지 않고 글자 그대로 붙여 넣으므로 「1~6줄」 앞의 \를 뺀다.
-const promptText = s => mdText(s).replace(/\\~/g, '~');
+// 프롬프트는 그려 보지 않고 글자 그대로 붙여 넣으므로 \를 붙이지 않는다.
+const promptText = s => s.replace(/\s+/g, ' ').trim();
 const textFor = kind => s => ({ prompt: promptText, doc: mdText, slides: slideText, deck: slideText })[kind](noMark(s));
 
 function toDraft(kind, { title, sections }) {

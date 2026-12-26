@@ -30,19 +30,53 @@ async function installUpdate() {
   app.inert = false; schedule();
   Object.assign(fresh, { step: 'ready', why }); drawUpdate();
 }
+// 저절로 저장되는 것을 기다리지 않고 모두 저장한다. talk는 대화와 보드, rest는 나머지를 저장했으면 true다.
+async function saveAll() {
+  const talk = !cur || await stored() && lastTyped === ans.value;
+  const others = await Promise.all([keepDrafts(), keepPastes(), !fbRead || fbKeep(), settingsSaving]);
+  return { talk, rest: !others.includes(false) };
+}
+// 저장하지 않아 앱이 끝나면 사라지는 것의 이름.
+const unsaved = () => [
+  [isDirty(), '자료에서 확인하지 않은 변경'], [inp.value.trim(), '「바로 적기」의 입력 칸에 적던 글'], [talk.memoryDraft, '저장하지 않은 오래된 문답의 기억'],
+  [[...follows.values()].some(f => f.answer.trim()), '가져온 대화에서 이어 가려고 적던 답'],
+].filter(([has]) => has).map(([, name]) => name);
 // 쓰던 것을 모두 저장한다. 다시 시작하면 잃을 것이 남았으면 그 까닭을 준다.
 async function whyNotRestart() {
-  const kept = !cur || await stored() && lastTyped === ans.value;
-  const others = await Promise.all([keepDrafts(), keepPastes(), !fbRead || fbKeep(), settingsSaving]);
-  if (!kept || others.includes(false)) return '저장하지 못한 글이 있어 다시 시작하지 않았습니다. 작업 폴더가 그대로 있는지 확인하고 다시 눌러 주세요.';
+  const kept = await saveAll();
+  if (!kept.talk || !kept.rest) return '저장하지 못한 글이 있어 다시 시작하지 않았습니다. 작업 폴더가 그대로 있는지 확인하고 다시 눌러 주세요.';
   if (aiCalls || busy || talk.status === 'wait' || signingIn || installing) return 'AI의 답이나 설치, 로그인을 기다리는 중이라 다시 시작하지 않았습니다. 끝난 뒤에 다시 눌러 주세요.';
   if (working) return '자료에서 하던 일이 끝나지 않아 다시 시작하지 않았습니다. 끝난 뒤에 다시 눌러 주세요.';
-  const left = [
-    [isDirty(), '자료에서 확인하지 않은 변경'], [inp.value.trim(), '「바로 적기」의 입력 칸에 적던 글'], [talk.memoryDraft, '저장하지 않은 오래된 문답의 기억'],
-    [[...follows.values()].some(f => f.answer.trim()), '가져온 대화에서 이어 가려고 적던 답'],
-  ].filter(([has]) => has).map(([, name]) => name);
+  const left = unsaved();
   return left.length ? `다시 시작하면 사라지는 것이 있습니다. 먼저 보관하거나 지워 주세요: ${left.join(', ')}` : '';
 }
+
+/* ---------- 앱 닫기 ---------- */
+// 창을 닫거나 앱을 종료하려 할 때 src-tauri/src/closing.rs가 알린다. 사라질 것이 있을 때만 묻고, 저장이 되지 않거나 오래 걸려도 닫을 수 있게 한다.
+const SAVE_WAIT = 5000;
+let closing = false;
+async function closeApp() {
+  const answer = step => invoke('answer_close', { step });
+  answer('heard');
+  if (closing) return;
+  closing = true;
+  if (document.activeElement) document.activeElement.blur();
+  app.inert = true;
+  const saved = await Promise.race([saveAll().catch(() => ({})), new Promise(done => setTimeout(done, SAVE_WAIT, {}))]);
+  app.inert = false;
+  const left = unsaved();
+  // 이미 물은 것이 떠 있으면 화면의 글은 따로 저장되어 있고, 폴더에 쓰지 못해 이 컴퓨터에 따로 둔 글도 다시 열 때 되살릴 수 있다.
+  if (!saved.rest || !(saved.talk || rescued || asking)) left.unshift('작업 폴더에 저장하지 못한 글');
+  if (!left.length) return answer('close');
+  answer('ask');
+  const picked = await choose('앱을 닫으면 사라지는 것이 있습니다', left, [['stay', '계속 쓰기'], ['close', '그래도 닫기']]);
+  closing = false;
+  if (picked === 'close') answer('close');
+}
+addEventListener('DOMContentLoaded', () => {
+  const screen = new window.__TAURI__.core.Channel(); screen.onmessage = closeApp;
+  invoke('watch_close', { screen });
+});
 
 /* ---------- 그리기 ---------- */
 function drawUpdate() {

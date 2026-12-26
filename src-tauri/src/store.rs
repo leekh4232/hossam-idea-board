@@ -2,6 +2,7 @@
 
 use crate::ai::Ai;
 use crate::read::Who;
+use crate::source;
 use crate::workspace;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -551,6 +552,29 @@ pub fn list_named<T: DeserializeOwned>(dir: &Path) -> Result<Kept<(String, T)>, 
     Ok(list)
 }
 
+/// 화면이 읽은 뒤로 폴더의 것이 바뀌었는지 견주는 표시. 화면은 받은 것을 그대로 돌려주고, 파일에는 적지 않는다.
+pub fn mark(data: &impl Serialize) -> String {
+    hash(&serde_json::to_vec(data).unwrap_or_default())
+}
+
+/// 저장한 결과. 바깥에서도 바뀌었으면 덮어쓰지 않고, 화면의 것을 이 이름으로 옆에 두었다.
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Checked<T> {
+    Ok(T),
+    Conflict(String),
+}
+
+/// 같은 자리에 사본으로 남긴다. 이름에 점이 있어 목록에는 나오지 않는다. `idea-board/` 아래의 이름을 준다.
+pub fn keep_copy(path: &Path, data: &impl Serialize) -> Result<String, String> {
+    let mut copies = (source::now_millis()..).map(|millis| path.with_extension(format!("conflict-{millis}.json")));
+    let copy = copies.find(|copy| !copy.exists()).unwrap();
+    save(&copy, data)?;
+    let name = |path: &Path| path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let dir = path.parent().map(name).filter(|dir| dir != workspace::INNER);
+    Ok(dir.into_iter().chain([name(&copy)]).collect::<Vec<_>>().join("/"))
+}
+
 pub fn remove_kept(path: &Path) -> Result<(), String> {
     match fs::remove_file(path) {
         Err(e) if e.kind() != ErrorKind::NotFound => Err(format!("{}: {e}", path.display())),
@@ -574,5 +598,17 @@ mod tests {
         let again = api_key_in(&path);
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
         assert_eq!((none, broken.is_err(), kept, aside.is_err(), again), (Ok(false), true, true, true, Ok(true)));
+    }
+
+    #[test]
+    fn a_copy_beside_does_not_show_up_in_the_list() {
+        let dir = std::env::temp_dir().join(format!("hossam-copy-{}", std::process::id())).join("sources");
+        save(&dir.join("s1.json"), &"폴더의 것").unwrap();
+        let name = keep_copy(&dir.join("s1.json"), &"화면의 것").unwrap();
+        let listed: Vec<String> = list_kept(&dir).unwrap().items;
+        let copied = fs::read_to_string(dir.parent().unwrap().join(&name)).unwrap();
+        fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+        assert!(name.starts_with("sources/s1.conflict-"), "{name}");
+        assert_eq!((listed, copied.as_str()), (vec!["폴더의 것".to_string()], "\"화면의 것\""));
     }
 }

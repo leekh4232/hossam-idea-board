@@ -86,7 +86,7 @@ pub struct Draft {
     /// 사람이 고친 글. 근거의 번호는 sent의 차례(1부터)다.
     /// 앞 버전에서 옮겨 온 것이 아니면 JSON에는 비워 두고 `.md`에 적는다.
     text: String,
-    /// 앱이 마지막으로 읽거나 쓴 `.md`의 해시. 화면이 그대로 돌려준다.
+    /// 앱이 마지막으로 읽거나 쓴 `.md`의 해시와 JSON의 표시(store.rs의 mark). `+`로 잇는다. 화면이 그대로 돌려준다.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     seen: String,
     sent: Vec<Passage>,
@@ -175,9 +175,12 @@ pub fn list_drafts(app: AppHandle, topic: String) -> Result<Kept<Draft>, String>
             problems.push(format!("편집본의 번호가 파일 이름과 달라 열지 않았습니다. {id}.json"));
             continue;
         }
+        draft.seen.clear();
+        let head = store::mark(&draft);
+        draft.seen = seen_of("", &head);
         match read_text(&dir.join(format!("{id}.md"))) {
             Ok(Some(text)) => {
-                draft.seen = store::hash(text.as_bytes());
+                draft.seen = seen_of(&text, &head);
                 draft.text = text;
             }
             Ok(None) if draft.text.is_empty() => problems.push(format!("편집본 「{}」의 글 파일이 없습니다.", draft.title)),
@@ -190,6 +193,10 @@ pub fn list_drafts(app: AppHandle, topic: String) -> Result<Kept<Draft>, String>
         drafts.push(draft);
     }
     Ok(Kept { items: drafts, problems })
+}
+
+fn seen_of(text: &str, head: &str) -> String {
+    format!("{}+{head}", store::hash(text.as_bytes()))
 }
 
 /// 없으면 None이다. 폴더 밖을 가리키는 링크는 읽지 않는다.
@@ -212,29 +219,81 @@ pub struct SavedDraft {
 }
 
 #[tauri::command(async)]
-pub fn save_draft(app: AppHandle, topic: String, mut draft: Draft) -> Result<SavedDraft, String> {
-    let file = store::kept_file(&app, DRAFTS, &topic, &draft.id)?;
-    let path = file.with_extension("md");
-    let text = std::mem::take(&mut draft.text);
-    let seen = store::hash(text.as_bytes());
-    let now = read_text(&path)?.map(|now| store::hash(now.as_bytes()));
-    let mut aside = None;
-    if now.as_ref().is_some_and(|now| *now != seen && *now != draft.seen) {
-        let name = format!("{}-직접 고친 것-{}.md", draft.id, source::now_millis());
-        fs::rename(&path, path.with_file_name(&name)).map_err(|e| format!("{}: {e}", path.display()))?;
-        aside = Some(name);
-    }
-    if aside.is_some() || now.as_ref() != Some(&seen) {
-        store::save_bytes(&path, text.as_bytes())?;
-    }
-    draft.seen.clear();
-    store::save(&file, &draft)?;
-    Ok(SavedDraft { seen, aside })
+pub fn save_draft(app: AppHandle, topic: String, draft: Draft) -> Result<SavedDraft, String> {
+    write_draft(&store::kept_file(&app, DRAFTS, &topic, &draft.id)?, draft)
 }
 
+/// file은 편집본의 JSON이다. 바깥에서 고친 글이나 제목이 있으면 이름을 바꿔 남기고 쓴다.
+fn write_draft(file: &Path, mut draft: Draft) -> Result<SavedDraft, String> {
+    let path = file.with_extension("md");
+    let text = std::mem::take(&mut draft.text);
+    let before = std::mem::take(&mut draft.seen);
+    let (seen_text, seen_head) = before.split_once('+').unwrap_or_default();
+    let (hash, head) = (store::hash(text.as_bytes()), store::mark(&draft));
+    let mut aside = Vec::new();
+    let mut set_aside = |path: &Path, kind: &str| {
+        let name = format!("{}-직접 고친 것-{}.{kind}", draft.id, source::now_millis());
+        aside.push(name.clone());
+        fs::rename(path, path.with_file_name(name)).map_err(|e| format!("{}: {e}", path.display()))
+    };
+    let now = read_text(&path)?.map(|now| store::hash(now.as_bytes()));
+    if now.as_ref().is_some_and(|now| *now != hash && now != seen_text) {
+        set_aside(&path, "md")?;
+    }
+    let now_head = store::load::<Draft>(file)?.data.map(|draft| store::mark(&draft));
+    if now_head.as_ref().is_some_and(|now| *now != head && now != seen_head) {
+        set_aside(file, "json")?;
+    }
+    if now.as_ref() != Some(&hash) {
+        store::save_bytes(&path, text.as_bytes())?;
+    }
+    store::save(file, &draft)?;
+    Ok(SavedDraft { seen: seen_of(&text, &head), aside: (!aside.is_empty()).then(|| aside.join(", ")) })
+}
+
+/// 화면이 읽은 뒤로 바깥에서 바뀌었으면 지우지 않는다.
 #[tauri::command(async)]
-pub fn delete_draft(app: AppHandle, topic: String, id: String) -> Result<(), String> {
-    let file = store::kept_file(&app, DRAFTS, &topic, &id)?;
-    store::remove_kept(&file)?;
-    store::remove_kept(&file.with_extension("md"))
+pub fn delete_draft(app: AppHandle, topic: String, id: String, seen: String) -> Result<(), String> {
+    remove_draft(&store::kept_file(&app, DRAFTS, &topic, &id)?, &seen)
+}
+
+fn remove_draft(file: &Path, seen: &str) -> Result<(), String> {
+    let path = file.with_extension("md");
+    let now = read_text(&path)?.unwrap_or_default();
+    let head = store::load::<Draft>(file)?.data.map(|draft| store::mark(&draft));
+    if head.is_some_and(|head| seen_of(&now, &head) != seen) {
+        return Err(format!("다른 곳에서 고친 편집본이라 지우지 않았습니다. 필요 없으면 폴더에서 지워 주세요. {}", path.display()));
+    }
+    store::remove_kept(file)?;
+    store::remove_kept(&path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn draft_of(text: &str, title: &str, seen: &str) -> Draft {
+        serde_json::from_value(json!({
+            "id": "d1", "kind": "doc", "title": title, "made_at": 1, "ai": "Codex", "text": text, "seen": seen, "sent": [], "groups": [], "board": "",
+        })).unwrap()
+    }
+
+    #[test]
+    fn a_draft_changed_elsewhere_is_neither_overwritten_nor_deleted() {
+        let dir = std::env::temp_dir().join(format!("hossam-draft-{}", std::process::id()));
+        let file = dir.join("d1.json");
+        let first = write_draft(&file, draft_of("글", "제목", "")).unwrap();
+        let again = write_draft(&file, draft_of("고친 글", "제목", &first.seen)).unwrap();
+        // 다른 컴퓨터에서 글과 제목을 고친 모습.
+        write_draft(&file, draft_of("저쪽의 글", "저쪽의 제목", &again.seen)).unwrap();
+        let refused = remove_draft(&file, &again.seen).is_err();
+        let clash = write_draft(&file, draft_of("이쪽의 글", "제목", &again.seen)).unwrap();
+        let kept: String = fs::read_dir(&dir).unwrap().flatten().filter(|entry| entry.file_name().to_string_lossy().contains("직접 고친 것")).map(|entry| fs::read_to_string(entry.path()).unwrap()).collect();
+        let now = fs::read_to_string(file.with_extension("md")).unwrap();
+        let removed = remove_draft(&file, &clash.seen).is_ok() && !file.exists();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((first.aside, again.aside, clash.aside.is_some()), (None, None, true));
+        assert!(kept.contains("저쪽의 글") && kept.contains("저쪽의 제목"), "{kept}");
+        assert_eq!((now.as_str(), refused, removed), ("이쪽의 글", true, true));
+    }
 }

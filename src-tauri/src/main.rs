@@ -2,6 +2,7 @@
 
 mod ai;
 mod chat;
+mod closing;
 mod credential;
 mod deck;
 mod digest;
@@ -41,9 +42,11 @@ fn main() {
         }
     }));
     #[cfg(target_os = "macos")]
-    let builder = builder.menu(mac_menu).on_menu_event(|_, event| {
+    let builder = builder.menu(mac_menu).on_menu_event(|app, event| {
         if event.id() == "manual" {
             let _ = feedback::open_manual();
+        } else if event.id() == "quit" && !closing::ask(app) {
+            app.exit(0);
         }
     });
     builder
@@ -57,6 +60,15 @@ fn main() {
         .manage(deck::Planned::default())
         .manage(workspace::Chosen::default())
         .manage(update::Found::default())
+        .manage(closing::Closing::default())
+        .on_window_event(|window, event| {
+            use tauri::Manager;
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if closing::ask(window.app_handle()) {
+                    api.prevent_close();
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             store::move_old_board,
             workspace::list_topics,
@@ -99,6 +111,7 @@ fn main() {
             memory::remember,
             digest::plan_digest,
             digest::run_digest,
+            digest::save_digest,
             digest::list_digests,
             digest::imagine,
             export::pick_export,
@@ -146,6 +159,8 @@ fn main() {
             update::download_update,
             update::install_update,
             update::open_update_page,
+            closing::watch_close,
+            closing::answer_close,
         ])
         .build(tauri::generate_context!())
         .expect("앱을 시작하지 못함")
@@ -160,7 +175,7 @@ fn main() {
 /// 기본 메뉴에서 실행 취소만 뺀다. 메뉴에 있으면 ⌘Z가 화면에 닿지 않아 보드를 되돌릴 수 없다.
 #[cfg(target_os = "macos")]
 fn mac_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
-    use tauri::menu::{MenuBuilder, SubmenuBuilder};
+    use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
     let main = SubmenuBuilder::new(app, "Hossam Idea Board")
         .about(None)
         .separator()
@@ -168,7 +183,8 @@ fn mac_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
         .hide_others()
         .show_all()
         .separator()
-        .quit()
+        // 기본 종료 항목은 화면에 묻지 않고 바로 끝낸다.
+        .item(&MenuItemBuilder::with_id("quit", "Hossam Idea Board 종료").accelerator("Cmd+Q").build(app)?)
         .build()?;
     let edit = SubmenuBuilder::new(app, "편집")
         .cut()

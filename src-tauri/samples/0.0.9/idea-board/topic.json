@@ -1,0 +1,144 @@
+{
+  "calls": 3,
+  "draft": "",
+  "format": 2,
+  "groups": [
+    {
+      "color": 1,
+      "folded": true,
+      "id": "g1",
+      "items": [
+        {
+          "ai": false,
+          "id": "i1",
+          "imported": {
+            "allowed": [],
+            "chat": "c1",
+            "name": "지난 상담",
+            "places": [
+              "3번째 말"
+            ],
+            "who": "ai"
+          },
+          "pinned": false,
+          "text": "교토에서 이틀"
+        },
+        {
+          "ai": false,
+          "depth": 1,
+          "folded": true,
+          "id": "i2",
+          "named_by": "ai",
+          "pinned": false,
+          "text": "절 <금각사> \\ _밤_"
+        },
+        {
+          "ai": false,
+          "depth": 2,
+          "id": "i3",
+          "pinned": true,
+          "text": "줄\n바꿈"
+        }
+      ],
+      "map": {
+        "side": -1
+      },
+      "name": "여행",
+      "named_by": "human",
+      "note": {
+        "x": 12.5,
+        "y": -3.0
+      }
+    }
+  ],
+  "pending": [
+    {
+      "ai": true,
+      "id": "i9",
+      "imported": {
+        "allowed": [],
+        "chat": "c1",
+        "name": "지난 상담",
+        "places": [
+          "3번째 말"
+        ],
+        "who": "ai"
+      },
+      "text": "미분류 글"
+    }
+  ],
+  "skin": "studio",
+  "talk": {
+    "now": {
+      "hints": [
+        "보기 하나",
+        "보기 둘"
+      ],
+      "others": [
+        {
+          "hints": [],
+          "question": "다른 질문"
+        }
+      ],
+      "question": "무엇부터 정할까요?",
+      "queued": "p1",
+      "reflect": "그렇군요"
+    },
+    "past": [
+      {
+        "fresh": true,
+        "from": "Claude Code",
+        "id": "p1",
+        "lines": [
+          "한 줄"
+        ],
+        "title": "지난 작업"
+      }
+    ],
+    "queue": [
+      {
+        "hints": [
+          "보기 하나",
+          "보기 둘"
+        ],
+        "others": [
+          {
+            "hints": [],
+            "question": "다른 질문"
+          }
+        ],
+        "question": "기다리는 질문",
+        "queued": "p1",
+        "reflect": "그렇군요"
+      }
+    ],
+    "skipped": [
+      "넘긴 질문"
+    ],
+    "skipped_sourced": [
+      {
+        "hints": [],
+        "material": {
+          "kept": 2,
+          "sent": [
+            {
+              "name": "회의록",
+              "place": "1쪽",
+              "source": "s1",
+              "text": "옮기기로 함"
+            },
+            {
+              "name": "회의록",
+              "place": "2쪽",
+              "source": "s1"
+            }
+          ]
+        },
+        "question": "자료 질문"
+      }
+    ],
+    "topic": "봄 나들이 계획",
+    "turns": []
+  },
+  "title": "봄 나들이 계획"
+}

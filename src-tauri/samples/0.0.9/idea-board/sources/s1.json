@@ -1,0 +1,50 @@
+{
+  "id": "s1",
+  "origin": {
+    "from": "file",
+    "format": "pdf",
+    "at": "회의록.pdf",
+    "folder": {
+      "root": "",
+      "path": "자료/회의록.pdf"
+    },
+    "inside": "회의록.pdf",
+    "copied": "s1-회의록.pdf",
+    "hash": "ab12"
+  },
+  "alias": "회의록",
+  "using": true,
+  "read_at": 1798012800000,
+  "notes": [
+    "3쪽에서 글자를 찾지 못했습니다."
+  ],
+  "pieces": [
+    {
+      "id": "p1",
+      "kind": "text",
+      "place": "1쪽",
+      "text": "옮기기로 함",
+      "picked": true,
+      "edit": {
+        "place": "1쪽",
+        "text": "고친 글"
+      },
+      "allowed": []
+    },
+    {
+      "id": "p2",
+      "kind": "text",
+      "place": "2쪽",
+      "text": "다른 글",
+      "picked": false,
+      "edit": null,
+      "allowed": [],
+      "who": "me"
+    }
+  ],
+  "chat": {
+    "service": "ChatGPT",
+    "time": 1798012800000
+  },
+  "total": 0
+}

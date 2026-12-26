@@ -218,4 +218,9 @@ mod tests {
         assert!(name.starts_with(&format!("{}/memory.conflict-", dir.file_name().unwrap().to_string_lossy())), "{name}");
         assert_eq!((left.as_str(), now.text.as_str(), files), ("저쪽", "이쪽", 3));
     }
+
+    #[test]
+    fn a_memory_of_0_0_9_is_kept_as_it_was() {
+        store::assert_unchanged::<Memory>("memory.json");
+    }
 }

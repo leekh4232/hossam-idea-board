@@ -582,6 +582,20 @@ pub fn remove_kept(path: &Path) -> Result<(), String> {
     }
 }
 
+/// 0.0.9가 만든 작업 폴더의 파일. 0.0.9의 코드로 지어낸 대화를 저장한 것이다.
+#[cfg(test)]
+pub fn made_by_0_0_9(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("samples/0.0.9").join(workspace::INNER).join(name)
+}
+
+/// 0.0.9의 파일을 읽어 다시 저장해도 글자까지 같은지 본다. 같으면 0.0.9도 이 버전이 저장한 것을 연다.
+#[cfg(test)]
+pub fn assert_unchanged<T: Serialize + DeserializeOwned>(name: &str) {
+    let old = made_by_0_0_9(name);
+    let data: T = load_kept(&old).unwrap().unwrap();
+    assert_eq!(serde_json::to_string_pretty(&data).unwrap(), fs::read_to_string(old).unwrap(), "{name}");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -610,5 +624,12 @@ mod tests {
         fs::remove_dir_all(dir.parent().unwrap()).unwrap();
         assert!(name.starts_with("sources/s1.conflict-"), "{name}");
         assert_eq!((listed, copied.as_str()), (vec!["폴더의 것".to_string()], "\"화면의 것\""));
+    }
+
+    #[test]
+    fn files_of_0_0_9_are_kept_as_they_were() {
+        assert_unchanged::<source::Source>("sources/s1.json");
+        assert_unchanged::<crate::digest::Digest>("digests/s1.json");
+        assert_unchanged::<crate::make::Draft>("drafts/d1.json");
     }
 }

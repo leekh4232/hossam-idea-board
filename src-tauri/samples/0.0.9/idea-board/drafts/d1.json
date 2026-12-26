@@ -1,0 +1,27 @@
+{
+  "id": "d1",
+  "kind": "doc",
+  "title": "안내",
+  "made_at": 1798012800000,
+  "ai": "Codex",
+  "text": "",
+  "sent": [
+    {
+      "source": "s1",
+      "name": "회의록",
+      "place": "1쪽",
+      "text": "옮기기로 함"
+    },
+    {
+      "source": "s1",
+      "name": "회의록",
+      "place": "2쪽",
+      "text": "다른 글",
+      "who": "me"
+    }
+  ],
+  "groups": [
+    "g1"
+  ],
+  "board": "해시"
+}

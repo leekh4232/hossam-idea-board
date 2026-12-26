@@ -1168,4 +1168,20 @@ mod tests {
         assert_eq!(ids, ["a", "b", "c"]);
         assert!(kept.is_some_and(|kept| kept.contains("workspaces.unreadable-")));
     }
+
+    #[test]
+    fn a_folder_of_0_0_9_opens_and_is_written_the_same() {
+        let old = store::made_by_0_0_9("");
+        assert!(matches!(look(old.parent().unwrap()), Ok(Look::Talk(id)) if id == "w1"));
+        let (topic, names) = open_whole(&old, "다른 제목").unwrap();
+        assert_eq!((topic.title.as_str(), turns_in(&topic)), ("봄 나들이 계획", vec!["t1", "t2"]));
+        assert_eq!(notices(&old, &names), Ok(Vec::new()));
+        let folder = std::env::temp_dir().join(format!("hossam-workspace-old-{}", std::process::id()));
+        let new = folder.join(INNER);
+        write_whole(&new, &topic).and_then(|_| write_mark(&folder, "w1", format_for(&topic))).unwrap();
+        for name in names.iter().map(|name| format!("{TURNS}/{name}")).chain([TOPIC.into(), MARK.into()]) {
+            assert_eq!(fs::read_to_string(new.join(&name)).unwrap(), fs::read_to_string(old.join(&name)).unwrap(), "{name}");
+        }
+        fs::remove_dir_all(&folder).unwrap();
+    }
 }

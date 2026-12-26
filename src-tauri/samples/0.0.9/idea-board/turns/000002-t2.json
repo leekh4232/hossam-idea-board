@@ -1,0 +1,21 @@
+{
+  "id": "t2",
+  "ask": {
+    "reflect": "그렇군요",
+    "question": "언제인가요?",
+    "hints": [
+      "보기 하나",
+      "보기 둘"
+    ],
+    "others": [
+      {
+        "question": "다른 질문",
+        "hints": []
+      }
+    ],
+    "queued": "later"
+  },
+  "answer": "봄",
+  "done": true,
+  "notes": []
+}

@@ -1,0 +1,76 @@
+{
+  "id": "s1",
+  "made_at": 1798012800000,
+  "sent": [
+    {
+      "source": "s1",
+      "name": "회의록",
+      "place": "1쪽",
+      "text": "옮기기로 함"
+    },
+    {
+      "source": "s1",
+      "name": "회의록",
+      "place": "2쪽",
+      "text": "다른 글",
+      "who": "me"
+    }
+  ],
+  "steps": [
+    {
+      "first": 1,
+      "last": 2,
+      "parts": [],
+      "found": [
+        {
+          "sort": "decision",
+          "text": "옮김",
+          "basis": [
+            1
+          ],
+          "outdated": true
+        },
+        {
+          "sort": "question",
+          "text": "언제?",
+          "basis": [
+            2
+          ],
+          "outdated": false
+        }
+      ],
+      "lost": 1,
+      "dropped": null,
+      "ai": "Claude Code"
+    },
+    {
+      "first": 1,
+      "last": 2,
+      "parts": [
+        0
+      ],
+      "found": [],
+      "lost": 0,
+      "dropped": [
+        {
+          "step": 0,
+          "item": 1,
+          "outdated": false
+        }
+      ],
+      "ai": "Codex"
+    },
+    {
+      "first": 1,
+      "last": 2,
+      "parts": [
+        0,
+        1
+      ],
+      "found": null,
+      "lost": 0,
+      "dropped": null,
+      "ai": null
+    }
+  ]
+}

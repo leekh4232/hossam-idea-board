@@ -1,0 +1,42 @@
+{
+  "id": "t1",
+  "ask": {
+    "reflect": "그렇군요",
+    "question": "어디로 갈까요?",
+    "hints": [
+      "보기 하나",
+      "보기 둘"
+    ],
+    "others": [
+      {
+        "question": "다른 질문",
+        "hints": []
+      }
+    ],
+    "material": {
+      "kept": 2,
+      "sent": [
+        {
+          "source": "s1",
+          "name": "회의록",
+          "place": "1쪽",
+          "text": "옮기기로 함"
+        },
+        {
+          "source": "s1",
+          "name": "회의록",
+          "place": "2쪽"
+        }
+      ]
+    }
+  },
+  "answer": "교토",
+  "done": true,
+  "notes": [
+    {
+      "id": "i1",
+      "text": "교토에서 이틀",
+      "group": "여행"
+    }
+  ]
+}

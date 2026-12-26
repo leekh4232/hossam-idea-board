@@ -940,4 +940,38 @@ mod tests {
         let unsure = failed(Err("Codex가 제때 끝나지 않았습니다.".into())).unwrap();
         assert!(matches!(unsure.kind, FailKind::Other) && unsure.text.contains("확인하지 못했습니다"), "{}", unsure.text);
     }
+
+    /// npm으로 설치한 CLI는 윈도우에서 배치 파일이라, 넘긴 값이 cmd를 두 번 거친다.
+    #[test]
+    fn a_cli_installed_by_npm_gets_the_same_arguments() {
+        let base = std::env::temp_dir().join(format!("hossam 인자 {}", std::process::id()));
+        fs::create_dir_all(&base).unwrap();
+        fs::write(base.join("echo.js"), "let n = 0; process.stdin.on('data', d => { n += d.length; }).on('end', () => console.log(JSON.stringify([n, ...process.argv.slice(2)])));").unwrap();
+        #[cfg(windows)]
+        let shim = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\echo.js\" %*\r\n";
+        #[cfg(unix)]
+        let shim = "#!/bin/sh\nexec node \"$(dirname \"$0\")/echo.js\" \"$@\"\n";
+        let mut dirs = vec![base.clone()];
+        dirs.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+        let jobs = [GROUPING, TALK, crate::deck::CONTINUING, crate::digest::DIGESTING, crate::digest::MERGING, crate::digest::IMAGINING, crate::memory::REMEMBERING, crate::make::MAKING];
+        for ai in [Ai::Claude, Ai::Codex] {
+            let file = base.join(if cfg!(windows) { format!("{}.cmd", ai.program()) } else { ai.program().into() });
+            fs::write(&file, shim).unwrap();
+            #[cfg(unix)]
+            fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            let program = find_program(&dirs, ai.program()).unwrap();
+            assert_eq!(program, file);
+            for job in &jobs {
+                let mut command = Command::new(&program);
+                prepare(&mut command, job, ai, &base, true).unwrap();
+                keep_only_basic_env(&mut command, &dirs);
+                let sent: Vec<String> = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
+                let output = run(command, "한글 \"요청\"".into(), Duration::from_secs(20), 0).unwrap_or_else(|_| panic!("{} {}", ai.label(), job.name));
+                let got: Vec<Value> = serde_json::from_str(output.stdout.trim()).unwrap_or_else(|e| panic!("{e} {} {}", output.stdout, output.stderr));
+                assert_eq!(got[0], "한글 \"요청\"".len(), "{}", job.name);
+                assert_eq!(got[1..], sent, "{}", job.name);
+            }
+        }
+        fs::remove_dir_all(&base).unwrap();
+    }
 }

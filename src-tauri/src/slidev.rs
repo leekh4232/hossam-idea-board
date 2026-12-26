@@ -351,8 +351,9 @@ impl Weaver<'_> {
 
     /// 별표처럼 여러 파일을 가리키는 모양에 맞는 파일. 불러오는 파일 자신은 뺀다.
     fn matching(&self, pattern: &str, from: &str) -> Result<Vec<String>, String> {
-        let pattern = glob(&pattern.nfc().collect::<String>()).ok_or("파일을 고르는 모양을 읽지 못했습니다.")?;
-        let mut found: Vec<String> = self.markdown.iter().filter(|path| *path != from && pattern.is_match(&path.nfc().collect::<String>())).cloned().collect();
+        let whole = |text: &str| text.nfc().collect::<String>();
+        let pattern = glob(&whole(pattern)).ok_or("파일을 고르는 모양을 읽지 못했습니다.")?;
+        let mut found: Vec<String> = self.markdown.iter().filter(|path| *path != from && pattern.is_match(&whole(path))).cloned().collect();
         if found.is_empty() {
             return Err("맞는 MD 파일이 없습니다.".into());
         }

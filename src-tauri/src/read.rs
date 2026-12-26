@@ -375,11 +375,11 @@ fn slices(mut line: &str) -> Vec<&str> {
 
 /* ---------- MD와 노트북 ---------- */
 
-/// 코드 블록 안의 `#`은 제목으로 보지 않는다.
 pub fn has_heading(text: &str) -> bool {
     markdown(text).iter().any(|line| line.heading.is_some())
 }
 
+/// 코드 블록 안의 `#`은 제목으로 보지 않는다.
 fn markdown(text: &str) -> Vec<Line> {
     static HEADING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^ {0,3}(#{1,6})(?:\s|$)").unwrap());
     static FENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^ {0,3}(`{3,}|~{3,})(.*)").unwrap());

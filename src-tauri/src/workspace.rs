@@ -200,8 +200,8 @@ fn look(folder: &Path) -> Result<Look, String> {
 fn link_in(inner: &Path) -> Option<PathBuf> {
     let is_link = |path: &PathBuf| fs::symlink_metadata(path).is_ok_and(|meta| meta.is_symlink());
     let inside = |part: &str| {
-        let entries = fs::read_dir(inner.join(part)).into_iter().flatten().flatten();
-        entries.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_symlink())).map(|entry| entry.path()).next()
+        let mut entries = fs::read_dir(inner.join(part)).into_iter().flatten().flatten();
+        entries.find(|entry| entry.file_type().is_ok_and(|kind| kind.is_symlink())).map(|entry| entry.path())
     };
     let own = PARTS.iter().chain(&[MARK, TOPIC, MEMORY]).map(|name| inner.join(name)).find(is_link);
     own.or_else(|| PARTS.into_iter().find_map(inside))

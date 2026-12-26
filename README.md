@@ -7,7 +7,7 @@
 
 로컬 AI(Claude Code 또는 Codex)의 질문에 답하면 AI가 핵심을 뽑아 보드에 붙이고, 사람이 포스트잇 보드와 마인드맵에서 다듬는 맥·윈도우 앱임. 단어를 바로 적어 묶을 수도 있고, 자료를 근거로 대화하거나 지난 AI 채팅을 정리해 생각을 이어 갈 수도 있음
 
-지금 버전은 0.0.7이며, 버전마다의 파일과 바뀐 점은 [릴리스](https://github.com/leekh4232/hossam-idea-board/releases)에 있음. 보완할 점은 [GitHub 이슈](https://github.com/leekh4232/hossam-idea-board/issues)로 받음. 자세한 규칙과 만드는 순서는 [설계 문서](DESIGN.md)에 있음
+지금 버전은 0.0.8이며, 버전마다의 파일과 바뀐 점은 [릴리스](https://github.com/leekh4232/hossam-idea-board/releases)에 있음. 보완할 점은 [GitHub 이슈](https://github.com/leekh4232/hossam-idea-board/issues)로 받음. 자세한 규칙과 만드는 순서는 [설계 문서](DESIGN.md)에 있음
 
 ## Homebrew로 설치
 

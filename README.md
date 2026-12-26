@@ -7,7 +7,7 @@
 
 로컬 AI(Claude Code 또는 Codex)의 질문에 답하면 AI가 핵심을 뽑아 보드에 붙이고, 사람이 포스트잇 보드와 마인드맵에서 다듬는 맥·윈도우 앱임. 단어를 바로 적어 묶을 수도 있고, 자료를 근거로 대화하거나 지난 AI 채팅을 정리해 생각을 이어 갈 수도 있음
 
-지금 버전은 0.0.6이며, 버전마다의 파일과 바뀐 점은 [릴리스](https://github.com/leekh4232/hossam-idea-board/releases)에 있음. 보완할 점은 [GitHub 이슈](https://github.com/leekh4232/hossam-idea-board/issues)로 받음. 자세한 규칙과 만드는 순서는 [설계 문서](DESIGN.md)에 있음
+지금 버전은 0.0.7이며, 버전마다의 파일과 바뀐 점은 [릴리스](https://github.com/leekh4232/hossam-idea-board/releases)에 있음. 보완할 점은 [GitHub 이슈](https://github.com/leekh4232/hossam-idea-board/issues)로 받음. 자세한 규칙과 만드는 순서는 [설계 문서](DESIGN.md)에 있음
 
 ## Homebrew로 설치
 
@@ -69,6 +69,7 @@ xattr -dr com.apple.quarantine "/Applications/Hossam Idea Board.app"
 - 글 아래에 글을 끝없이 쌓는 하위 단계
 - 화면의 모양 그대로 저장하는 PDF, PNG, HTML과 글만 옮기는 MD. 대화는 별도의 MD로 저장
 - 창 맨 아래의 상태표시줄에서 지금 쓰는 AI와 계정 사용량 보기, AI 이름을 눌러 다른 AI로 바꾸기
+- 사용법 페이지를 여는 「도움말」의 「사용법」. 맥은 화면 맨 위의 메뉴 막대와 「설정」, 윈도우는 「설정」에 있음
 - 「설정」의 「불편한 점 보내기」에서 이 저장소에 공개 이슈 등록. 전송할 때 브라우저에서 GitHub에 로그인
 
 ### 하위 단계
@@ -83,7 +84,7 @@ xattr -dr com.apple.quarantine "/Applications/Hossam Idea Board.app"
 
 하위를 쌓은 글은 AI가 다시 묶어도 옮기지 않음. 상위를 지우면 하위도 함께 지워지며, 되돌리기로 살릴 수 있음
 
-**하위를 쌓은 대화는 0.0.5 이하에서 열리지 않음.** 여러 컴퓨터에서 같은 폴더를 쓰면 모두 0.0.6으로 업데이트한 뒤에 써야 함. 하위가 없는 대화는 앞 버전에서도 그대로 열림
+**하위를 쌓은 대화는 0.0.5 이하에서 열리지 않음.** 여러 컴퓨터에서 같은 폴더를 쓰면 모두 0.0.6 이상으로 업데이트한 뒤에 써야 함. 하위가 없는 대화는 앞 버전에서도 그대로 열림
 
 쌓기, 단계 이동, 내보내기는 지어낸 보드로 맥의 화면 엔진에서 확인함. **윈도우의 화면, 실제 앱의 저장 창, AI가 상위의 글을 알아듣는지, 글이 수백 개인 마인드맵의 속도는 확인하지 못함**
 

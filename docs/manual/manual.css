@@ -20,7 +20,7 @@
 .goal div{display:grid;grid-template-columns:5.5em minmax(0,1fr);gap:4px 12px}
 .goal dt{font-weight:700}
 .goal dd{margin:0}
-.steps{display:grid;gap:34px;padding:0;list-style:none;counter-reset:step}
+.steps{display:grid;grid-template-columns:minmax(0,1fr);gap:34px;padding:0;list-style:none;counter-reset:step}
 .steps>li{position:relative;padding-left:46px;counter-increment:step}
 .steps>li::before{content:counter(step);position:absolute;left:0;top:1px;width:31px;height:31px;border-radius:50%;background:var(--btn);color:var(--btn-ink);font-size:15px;font-weight:700;line-height:31px;text-align:center}
 .steps>li>b{display:block;font-size:18px;line-height:1.75}

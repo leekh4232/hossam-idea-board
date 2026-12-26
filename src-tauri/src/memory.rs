@@ -67,7 +67,7 @@ fn memory_file(app: &AppHandle, topic: &str) -> Result<PathBuf, String> {
 
 /// 답까지 끝난 문답.
 fn done_turns(app: &AppHandle, topic: &str) -> Result<Vec<Turn>, String> {
-    let turns = workspace::read_all(app, topic)?.talk.map(|talk| talk.turns).unwrap_or_default();
+    let turns = workspace::all_turns(&workspace::inner(app, topic)?)?;
     Ok(turns.into_iter().filter(|turn| turn.done).collect())
 }
 

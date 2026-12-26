@@ -643,9 +643,14 @@ fn read_turns(inner: &Path, names: &[String]) -> Result<Vec<Turn>, String> {
     names.iter().map(|name| read_file(&inner.join(TURNS).join(name))).collect()
 }
 
+/// 문답 전부. 보드를 잃은 대화에서도 읽을 수 있게 topic.json은 보지 않는다.
+pub fn all_turns(inner: &Path) -> Result<Vec<Turn>, String> {
+    read_turns(inner, &turn_files(inner)?)
+}
+
 /// 문답까지 모두 든 주제. 확인과 적던 답은 없다.
 fn read_whole(inner: &Path) -> Result<Topic, String> {
-    let turns = read_turns(inner, &turn_files(inner)?)?;
+    let turns = all_turns(inner)?;
     Ok(join(read_head(inner)?, turns))
 }
 
@@ -1053,6 +1058,7 @@ mod tests {
             let told = notices(&inner, &names).unwrap().join(" ");
             assert!(told.contains("빈 보드로 열었습니다") && told.contains("topic.unreadable-"), "{told}");
             assert_eq!(changed_outside(&inner, &Known::of(&inner, &names)), Ok(false));
+            assert_eq!(all_turns(&inner).map(|turns| turns.len()), Ok(2));
         }
         assert_eq!(json_in(&inner).iter().filter(|name| name.starts_with("topic.unreadable-")).count(), 1);
         fs::remove_dir_all(&folder).unwrap();

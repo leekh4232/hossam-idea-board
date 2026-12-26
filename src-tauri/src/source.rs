@@ -372,8 +372,7 @@ pub async fn fetch_source(fresh: State<'_, Fresh>, address: String) -> Result<So
 #[tauri::command]
 pub async fn paste_source(fresh: State<'_, Fresh>, name: String, text: String) -> Result<Source, String> {
     let name = if name.trim().is_empty() { "붙여 넣은 글".into() } else { name };
-    let has_heading = text.lines().any(|line| line.starts_with('#'));
-    let origin = Origin { format: if has_heading { "md" } else { "txt" }.into(), ..Origin::default() };
+    let origin = Origin { format: if read::has_heading(&text) { "md" } else { "txt" }.into(), ..Origin::default() };
     add(fresh, origin, name, Some(text), None).await
 }
 

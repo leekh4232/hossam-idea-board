@@ -8,7 +8,7 @@ use crate::chat::{self, Wanted};
 use crate::past::{hide_secrets, PRIVATE_KEY};
 use crate::session;
 use encoding_rs::{Encoding, EUC_KR, UTF_8};
-use pdf_oxide::PdfDocument;
+use pdf_oxide::{layout::TextSpan, PdfDocument};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 use regex::{bytes, Captures, Regex};
@@ -16,6 +16,7 @@ use scraper::{ElementRef, Html, Node, Selector};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::collections::HashMap;
 use std::io::{Cursor, ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::process::{self, Command, Stdio};
@@ -375,6 +376,10 @@ fn slices(mut line: &str) -> Vec<&str> {
 /* ---------- MD와 노트북 ---------- */
 
 /// 코드 블록 안의 `#`은 제목으로 보지 않는다.
+pub fn has_heading(text: &str) -> bool {
+    markdown(text).iter().any(|line| line.heading.is_some())
+}
+
 fn markdown(text: &str) -> Vec<Line> {
     static HEADING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^ {0,3}(#{1,6})(?:\s|$)").unwrap());
     static FENCE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^ {0,3}(`{3,}|~{3,})(.*)").unwrap());
@@ -455,7 +460,7 @@ fn pdf(input: &[u8]) -> Result<Reading, String> {
     }
     let (mut pieces, mut unread) = (Vec::new(), Vec::new());
     for page in 0..count {
-        let text = document.extract_text(page).unwrap_or_default();
+        let text = split_korean_lines(document.extract_text(page).unwrap_or_default(), || document.extract_spans(page).unwrap_or_default());
         if readable(&text) {
             block(Kind::Text, &format!("{}쪽", page + 1), &text, &mut pieces);
         } else {
@@ -470,6 +475,58 @@ fn pdf(input: &[u8]) -> Result<Reading, String> {
         notes.push(format!("글자를 찾지 못한 쪽이 있습니다: {}쪽", unread.join(", ")));
     }
     Ok(Reading { pieces, notes })
+}
+
+/// pdf_oxide는 한글로 끝난 줄과 한글로 시작하는 줄을 한 낱말이 나뉜 것으로 보고 붙인다.
+/// 낱말의 가운데인지는 알 수 없으므로, 쪽에 놓인 높이가 다른 두 글이 붙은 자리마다 줄을 다시 나눈다.
+fn split_korean_lines(text: String, spans: impl FnOnce() -> Vec<TextSpan>) -> String {
+    let hangul = |c: Option<char>| c.is_some_and(|c| ('가'..='힣').contains(&c));
+    if !text.chars().any(|c| hangul(Some(c))) {
+        return text;
+    }
+    let squeeze = |text: &str| text.split_whitespace().collect::<String>();
+    // 같은 높이에 이어 놓인 것은 하나로 본다. (높이, 오른쪽 끝, 글)
+    let mut runs: Vec<(f32, f32, String)> = Vec::new();
+    for span in spans() {
+        let (y, end, near) = (span.bbox.y, span.bbox.x + span.bbox.width, span.font_size);
+        match runs.last_mut() {
+            Some((at, right, run)) if (*at - y).abs() < near / 2.0 && (span.bbox.x - *right).abs() < near => {
+                *right = end;
+                run.push_str(&squeeze(&span.text));
+            }
+            _ => runs.push((y, end, squeeze(&span.text))),
+        }
+    }
+    let mut left: HashMap<char, Vec<(f32, &str)>> = HashMap::new();
+    for (y, _, run) in &runs {
+        if let Some(first) = run.chars().next() {
+            left.entry(first).or_default().push((*y, run));
+        }
+    }
+    // 빈칸을 뺀 글의 자리마다 본래 글의 자리.
+    let places: Vec<usize> = text.char_indices().filter(|(_, c)| !c.is_whitespace()).flat_map(|(at, c)| (0..c.len_utf8()).map(move |n| at + n)).collect();
+    let squeezed = squeeze(&text);
+    let (mut at, mut before, mut breaks) = (0, None, Vec::new());
+    while let Some(first) = squeezed[at..].chars().next() {
+        let same = left.get_mut(&first).and_then(|runs| {
+            let (n, _) = runs.iter().enumerate().filter(|(_, (_, run))| squeezed[at..].starts_with(run)).max_by_key(|(_, (_, run))| run.len())?;
+            Some(runs.remove(n))
+        });
+        let Some((y, run)) = same else {
+            (at, before) = (at + first.len_utf8(), None);
+            continue;
+        };
+        let glued = at > 0 && places[at] == places[at - 1] + 1 && hangul(squeezed[..at].chars().next_back()) && hangul(Some(first));
+        if glued && before.is_some_and(|before: f32| (before - y).abs() > 2.0) {
+            breaks.push(places[at]);
+        }
+        (at, before) = (at + run.len(), Some(y));
+    }
+    let mut out = text;
+    for at in breaks.into_iter().rev() {
+        out.insert(at, '\n');
+    }
+    out
 }
 
 /// 글자표가 없는 글꼴은 알 수 없는 글자로 나온다. 그런 글자가 많은 쪽은 읽지 못한 것으로 본다.
@@ -797,7 +854,7 @@ fn html_lines(root: ElementRef) -> Vec<(String, Option<usize>)> {
     let hidden = |element: &scraper::node::Element| {
         matches!(
             element.name(),
-            "head" | "script" | "style" | "noscript" | "template" | "nav" | "footer" | "aside" | "form"
+            "head" | "script" | "style" | "noscript" | "template" | "nav" | "footer" | "aside"
                 | "button" | "select" | "textarea" | "svg" | "iframe" | "object"
         ) || element.attr("hidden").is_some()
             || element.attr("aria-hidden") == Some("true")
@@ -816,9 +873,10 @@ fn html_lines(root: ElementRef) -> Vec<(String, Option<usize>)> {
     };
     let (mut lines, mut now) = (Vec::new(), String::new());
     let (mut skip, mut pre, mut heading) = (0, 0, None);
-    let mut end_line = |now: &mut String, heading: Option<usize>| {
-        let text = now.trim().trim_end_matches('|').trim_end();
-        if !text.is_empty() && text != "-" {
+    let mut end_line = |now: &mut String, heading: Option<usize>, code: bool, blank: bool| {
+        // 코드의 들여쓰기와 빈 줄은 뜻이 있어 그대로 둔다.
+        let text = if code { now.trim_end() } else { now.trim().trim_end_matches('|').trim_end() };
+        if blank || !text.is_empty() && text != "-" {
             lines.push((text.to_string(), heading));
         }
         now.clear();
@@ -834,7 +892,7 @@ fn html_lines(root: ElementRef) -> Vec<(String, Option<usize>)> {
             Node::Text(text) if opening && pre > 0 => {
                 for (n, line) in visible(text).split('\n').enumerate() {
                     if n > 0 {
-                        end_line(&mut now, heading);
+                        end_line(&mut now, heading, true, true);
                     }
                     now.push_str(line);
                 }
@@ -860,7 +918,7 @@ fn html_lines(root: ElementRef) -> Vec<(String, Option<usize>)> {
                 if inline(name) {
                     continue;
                 }
-                end_line(&mut now, heading);
+                end_line(&mut now, heading, pre > 0, pre > 0 && name == "br" && opening);
                 match name {
                     "pre" => pre += if opening { 1 } else { -1 },
                     "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
@@ -873,7 +931,7 @@ fn html_lines(root: ElementRef) -> Vec<(String, Option<usize>)> {
             _ => {}
         }
     }
-    end_line(&mut now, heading);
+    end_line(&mut now, heading, false, false);
     lines
 }
 
@@ -888,5 +946,69 @@ mod tests {
         );
         let lines: Vec<String> = html_lines(page.root_element()).into_iter().map(|(text, _)| text).collect();
         assert_eq!(lines, ["맥용 내려받기 윈도우용 내려받기 사용법", "서울에서 부산까지"]);
+    }
+
+    fn texts(html: &str) -> Vec<String> {
+        html_lines(Html::parse_document(html).root_element()).into_iter().map(|(text, _)| text).collect()
+    }
+
+    #[test]
+    fn page_inside_a_form_is_read() {
+        let page = "<body><form><h1>공지</h1><p>본문 <input value=x><button>보내기</button></p><select><option>가</select></form></body>";
+        assert_eq!(texts(page), ["공지", "본문"]);
+    }
+
+    #[test]
+    fn code_keeps_indents_and_blank_lines() {
+        let page = "<p>앞</p><pre>def f(x):\n    if x:\n        return 1 |\n\n    return 2\n</pre><p> 뒤</p>";
+        assert_eq!(texts(page), ["앞", "def f(x):", "    if x:", "        return 1 |", "", "    return 2", "뒤"]);
+        assert_eq!(texts("<pre>가<br><br>  나</pre>"), ["가", "", "  나"]);
+    }
+
+    /// 글꼴을 넣지 않고 글자표(ToUnicode)만 둔 한 쪽짜리 PDF. 단마다 줄 끝에 빈칸 없이 적는다.
+    fn korean_pdf(columns: &[&[&str]]) -> Vec<u8> {
+        let hex = |text: &str| text.encode_utf16().map(|unit| format!("{unit:04X}")).collect::<String>();
+        let shown: String = columns.iter().enumerate().map(|(n, lines)| {
+            let lines: String = lines.iter().map(|line| format!("<{}> Tj 0 -20 Td ", hex(line))).collect();
+            format!("BT /F 12 Tf {} 780 Td {lines}ET ", 60 + 260 * n)
+        }).collect();
+        let chars: String = columns.concat().concat().chars().map(|c| format!("<{0}> <{0}>\n", hex(&c.to_string()))).collect();
+        let stream = |body: &str| format!("<< /Length {} >>\nstream\n{body}\nendstream", body.len());
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".into(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F 5 0 R >> >> >>".into(),
+            stream(&shown),
+            "<< /Type /Font /Subtype /Type0 /BaseFont /Han /Encoding /Identity-H /DescendantFonts [6 0 R] /ToUnicode 7 0 R >>".into(),
+            "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Han /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 1000 >>".into(),
+            stream(&format!("begincmap\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n{} beginbfchar\n{chars}endbfchar\nendcmap", chars.lines().count())),
+        ];
+        let (mut out, mut places) = (String::from("%PDF-1.4\n"), String::new());
+        for (n, object) in objects.iter().enumerate() {
+            places.push_str(&format!("{:010} 00000 n \n", out.len()));
+            out.push_str(&format!("{} 0 obj\n{object}\nendobj\n", n + 1));
+        }
+        let start = out.len();
+        out.push_str(&format!("xref\n0 8\n0000000000 65535 f \n{places}trailer << /Size 8 /Root 1 0 R >>\nstartxref\n{start}\n%%EOF"));
+        out.into_bytes()
+    }
+
+    #[test]
+    fn korean_lines_of_a_pdf_do_not_stick() {
+        let read = |columns: &[&[&str]]| -> Vec<String> {
+            let text = pdf(&korean_pdf(columns)).unwrap().pieces.remove(0).text;
+            text.lines().filter(|line| !line.trim().is_empty()).map(String::from).collect()
+        };
+        let left = ["회의에서 정한 내용", "담당자는 민재", "마감은 금요일", "담당자는 민재", "마감은 금요일"];
+        let right = ["다음 회의 안건", "예산 나누기", "장소 정하기", "연락처 모으기", "자료 돌려주기"];
+        assert_eq!(read(&[&left]), left);
+        assert_eq!(read(&[&left, &right]), [left, right].concat());
+    }
+
+    #[test]
+    fn a_hashtag_is_not_a_heading() {
+        for (text, heading) in [("#회의 #정리\n본문", false), ("앞\n## 제목", true), ("#", true), ("```\n# 주석\n```", false)] {
+            assert_eq!(has_heading(text), heading, "{text}");
+        }
     }
 }

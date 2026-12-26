@@ -22,6 +22,7 @@ use url::form_urlencoded;
 const CLIENT_ID: &str = "Iv23li9tblDqvQfLGF2q";
 const ISSUES_URL: &str = "https://api.github.com/repos/leekh4232/hossam-idea-board/issues";
 const ISSUES_PAGE: &str = "https://github.com/leekh4232/hossam-idea-board/issues";
+const MANUAL_PAGE: &str = "https://hib.hossam.kr/manual.html";
 const REVOKE_PAGE: &str = "https://github.com/settings/apps/authorizations";
 const DEVICE_URL: &str = "https://github.com/login/device/code";
 const TOKEN_URL: &str = "https://github.com/login/oauth/access_token";
@@ -623,6 +624,11 @@ pub fn open_feedback_page(state: State<Feedback>, page: Page) -> Result<(), Stri
         Page::Revoke => REVOKE_PAGE.into(),
     };
     browse(&address)
+}
+
+#[tauri::command(async)]
+pub fn open_manual() -> Result<(), String> {
+    browse(MANUAL_PAGE)
 }
 
 /// 기본 브라우저로 연다. 주소는 앱이 정한 것만 넘긴다.

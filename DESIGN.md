@@ -639,6 +639,13 @@ Codex의 형식은 2026-12-24에 공개 소스(`codex-rs/protocol`, `codex-rs/ro
 - 두 가지를 바꾼 뒤 한 번 더 봄: `tools/screen-test/run-follow.js`. 1360x860과 720x520에서 진행 안내, 「그만두기」, 받은 아이디어가 보이는 자리에 있었고, 고른 질문과 보낸 질문과 새 주제의 제목이 같았으며, 빠진 항목의 자리가 없는 앞 버전의 정리도 열림
 - **확인하지 못한 것: 실제 내보내기 묶음, 실제 앱에서 이어지는 전체 흐름**
 
+### 도움말
+
+「사용법」을 누르면 `https://hib.hossam.kr/manual.html`을 기본 브라우저로 엶. 주소는 `src-tauri/src/feedback.rs`의 `MANUAL_PAGE` 하나에만 둠
+
+- 맥: 메뉴 막대의 「도움말」과 「설정」의 「도움말」
+- 윈도우: 메뉴 막대가 없어 「설정」의 「도움말」에만 있음
+
 ### 불편한 점 보내기
 
 「설정」 맨 아래의 단추로 열고, 적은 글을 이 앱의 GitHub 저장소에 공개 이슈로 등록함. 여러 Hossam 앱이 같은 [동작 규격](https://github.com/leekh4232/hossam-repo-sync/blob/main/docs/feedback-spec.md)을 따름. 화면은 `ui/feedback.js`, 로그인과 등록은 `src-tauri/src/feedback.rs`, 토큰 보관은 `src-tauri/src/credential.rs`에 있음

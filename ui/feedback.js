@@ -85,6 +85,7 @@ async function fbLeave() {
 
 fbTitle.oninput = fbBody.oninput = () => { fbSync(); clearTimeout(fbTimer); fbTimer = setTimeout(fbKeep, 400); };
 $('feedbackOpen').onclick = fbShow;
+$('manualOpen').onclick = () => invoke('open_manual').catch(e => say(String(e), 15000));
 $('fbSend').onclick = () => { if (!fbUncertain) return fbGo(); $('fbAgain').hidden = false; $('fbAgain').scrollIntoView({ block: 'nearest' }); };
 $('fbClose').onclick = () => fbRun ? fbCancel() : fbLeave();
 $('fbList').onclick = () => fbOpen('issues');

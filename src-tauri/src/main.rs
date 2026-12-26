@@ -41,7 +41,11 @@ fn main() {
         }
     }));
     #[cfg(target_os = "macos")]
-    let builder = builder.menu(mac_menu);
+    let builder = builder.menu(mac_menu).on_menu_event(|_, event| {
+        if event.id() == "manual" {
+            let _ = feedback::open_manual();
+        }
+    });
     builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -107,6 +111,7 @@ fn main() {
             feedback::cancel_feedback,
             feedback::sign_out_feedback,
             feedback::open_feedback_page,
+            feedback::open_manual,
             folder::pick_folder,
             folder::list_folders,
             folder::scan_folder,
@@ -176,5 +181,6 @@ fn mac_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
         .fullscreen()
         .close_window()
         .build()?;
-    MenuBuilder::new(app).items(&[&main, &edit, &window]).build()
+    let help = SubmenuBuilder::new(app, "도움말").text("manual", "사용법").build()?;
+    MenuBuilder::new(app).items(&[&main, &edit, &window, &help]).build()
 }

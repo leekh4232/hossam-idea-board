@@ -71,7 +71,7 @@ async function closeApp() {
   answer('ask');
   const picked = await choose('앱을 닫으면 사라지는 것이 있습니다', left, [['stay', '계속 쓰기'], ['close', '그래도 닫기']]);
   closing = false;
-  if (picked === 'close') answer('close');
+  answer(picked === 'close' ? 'close' : 'stay');
 }
 addEventListener('DOMContentLoaded', () => {
   const screen = new window.__TAURI__.core.Channel(); screen.onmessage = closeApp;

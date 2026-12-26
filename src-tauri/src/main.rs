@@ -61,6 +61,13 @@ fn main() {
         .manage(workspace::Chosen::default())
         .manage(update::Found::default())
         .manage(closing::Closing::default())
+        .setup(|app| {
+            // 더하지 못해도 앱은 앞 버전처럼 쓸 수 있다.
+            if let Err(why) = closing::watch_system(app.handle()) {
+                eprintln!("종료할 때 묻지 못합니다. {why}");
+            }
+            Ok(())
+        })
         .on_window_event(|window, event| {
             use tauri::Manager;
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {

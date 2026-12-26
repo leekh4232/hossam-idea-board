@@ -50,6 +50,7 @@ const SCENES = {
     check('창을 앞으로 부름', calls('answer_close').some(e => e.args.step === 'ask'));
     await askClose(); await press('계속 쓰기', gate); await until('물음 닫힘', () => page.evaluate(() => !gate.open));
     check('닫지 않음', !calls('answer_close').some(e => e.args.step === 'close'));
+    check('계속 쓴다고 답함', calls('answer_close').at(-1).args.step === 'stay');
     check('적던 글이 그대로임', await page.evaluate(() => inp.value === '바로 적던 글' && !app.inert));
     await askClose(); await press('그래도 닫기', gate); await closed();
   },

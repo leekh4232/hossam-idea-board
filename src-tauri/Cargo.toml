@@ -1,6 +1,6 @@
 [package]
 name = "hossam-idea-board"
-version = "0.0.9"
+version = "0.0.10"
 description = "Hossam Idea Board"
 edition = "2021"
 license = "AGPL-3.0-only"
@@ -33,8 +33,10 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder"] }
 security-framework = "3"
 
 [target.'cfg(windows)'.dependencies]
 tauri-plugin-single-instance = "2"
-windows-sys = { version = "0.61", features = ["Wdk_System_SystemServices", "Win32_Foundation", "Win32_Security_Credentials", "Win32_System_SystemInformation"] }
+windows-sys = { version = "0.61", features = ["Wdk_System_SystemServices", "Win32_Foundation", "Win32_Security_Credentials", "Win32_System_Shutdown", "Win32_System_SystemInformation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

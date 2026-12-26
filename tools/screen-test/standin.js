@@ -214,7 +214,7 @@ const COMMANDS = {
     this.put(file, { text: said, count }); return { ok: { due: false, ...marked(this.get(file)) } };
   }),
   watch_close: command({ screen: any }, () => null),
-  answer_close: command({ step: one('heard', 'ask', 'close') }, () => null),
+  answer_close: command({ step: one('heard', 'ask', 'stay', 'close') }, () => null),
   check_update: command({}, () => ({ current: '0.0.0', update: null })),
   find_past: command({ search: u64, topic: text, words: text }, () => []),
   stop_past: command({ search: u64 }, () => null),

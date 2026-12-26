@@ -852,6 +852,11 @@ fn html_lines(root: ElementRef) -> Vec<(String, Option<usize>)> {
                 if matches!(name, "td" | "th") && !opening {
                     now.push_str(" | ");
                 }
+                // 단추처럼 꾸민 링크는 빈칸 없이 잇달아 적혀 있어도 화면에서는 떨어져 보인다.
+                let after_link = || node.prev_sibling().is_some_and(|before| before.value().as_element().is_some_and(|e| e.name() == "a"));
+                if name == "a" && opening && !now.is_empty() && !now.ends_with(' ') && after_link() {
+                    now.push(' ');
+                }
                 if inline(name) {
                     continue;
                 }
@@ -870,4 +875,18 @@ fn html_lines(root: ElementRef) -> Vec<(String, Option<usize>)> {
     }
     end_line(&mut now, heading);
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_side_by_side_do_not_stick() {
+        let page = Html::parse_document(
+            "<main><p><a>맥용 내려받기</a><a>윈도우용 내려받기</a> <a>사용법</a></p><p><a>서울</a>에서 <b>부</b><i>산</i>까지</p></main>",
+        );
+        let lines: Vec<String> = html_lines(page.root_element()).into_iter().map(|(text, _)| text).collect();
+        assert_eq!(lines, ["맥용 내려받기 윈도우용 내려받기 사용법", "서울에서 부산까지"]);
+    }
 }

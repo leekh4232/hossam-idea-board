@@ -27,7 +27,7 @@ const X = '<svg class="ic" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l
 
 /* ---------- 상태 ---------- */
 let cur = '', state, calls = 0;  // 열어 둔 주제의 번호, 되돌릴 수 있는 보드, 이 주제에서 AI를 부른 횟수
-let view = { x: 0, y: 0, k: 1 }, history = [], timer = 0, toastTimer = 0;
+let view = { x: 0, y: 0, k: 1 }, history = [], undone = [], timer = 0, toastTimer = 0;
 let busy = null;    // 글을 묶는 AI를 기다리는 동안 { count, ids, call, ai }
 let failed = null;  // 글 묶기가 실패했으면 { text, retry, ai }
 // 한 번 보냈거나 되돌려 놓은 글. 이런 글만 남았을 때는 저절로 AI를 부르지 않는다.
@@ -87,12 +87,14 @@ function aboveOf(id) {
   return up && !up.imported ? short(up.text) : '';
 }
 
-function save() { history.push(JSON.stringify(state)); if (history.length > 60) history.shift(); }
-function undo() {
-  if (!history.length) return;
-  clearTimeout(timer); state = JSON.parse(history.pop()); failed = null;
+function save() { history.push(JSON.stringify(state)); if (history.length > 60) history.shift(); undone = []; }
+const undo = () => step(history, undone, '되돌렸습니다'), undoUndo = () => step(undone, history, '다시 실행했습니다');
+function step(from, to, told) {
+  if (!from.length) return;
+  to.push(JSON.stringify(state));
+  clearTimeout(timer); state = JSON.parse(from.pop()); failed = null;
   state.pending.forEach(i => tried.add(i.id));
-  render(); say('되돌렸습니다');
+  render(); say(told);
 }
 
 /* ---------- 저장 ---------- */
@@ -344,9 +346,10 @@ function dress(el, { g, i, kids, more, card, brief }) {
   badge.title = i.imported ? `가져온 대화 「${i.imported.name}」의 ${i.imported.places.join(', ')}. 누르면 원문을 보여 줌` : 'AI가 정리한 글. 누르면 어느 답에서 나왔는지 보여 줌';
   el.setAttribute('aria-label', `${kind}${i.imported ? `, 가져온 대화의 ${badge.textContent}` : i.ai ? ', AI가 정리한 글' : ''}${map || card || brief ? `, ${i.depth + 1}단계` : ''}${hiding}: ${i.text}`);
 }
+let drawnMap = null;  // 마지막에 그린 마인드맵 전체의 자리. 포스트잇이면 null이다.
 // from: 미분류에서 날아올 글의 처음 자리. fixed: 방금 놓아서 자리를 지킬 그룹.
 function render({ from, fixed } = {}) {
-  const map = isMap(), live = new Set();
+  const map = isMap(), live = new Set(), whole = map && drawnMap && !isOut(drawnMap);
   layout(fixed);
   for (const box of shown) {
     const { id, g, i, card } = box, p = pos.get(id);
@@ -370,6 +373,9 @@ function render({ from, fixed } = {}) {
   $('root').hidden = !$('empty').hidden;
   $('undo').disabled = !history.length;
   renderLevel(); renderDock(); renderTalk();
+  drawnMap = map ? bounds() : null;
+  // 다 보이던 마인드맵이 바뀌어 화면 밖으로 나가면 다시 맞춘다. 사람이 확대하거나 옮겨 둔 화면은 그대로 둔다.
+  if (whole && isOut(drawnMap)) fit();
 }
 // 들어간 자리까지의 길. 전체, 그룹, 상위의 글들, 지금 글의 차례다.
 function trailTo({ g, i }) {
@@ -455,11 +461,11 @@ function fit(ease = true) {
   view = { k, x: left + (bw - b.w * k) / 2 - b.x * k, y: (isMap() ? (bh - b.h * k) / 2 : Math.max(levelAt() ? 64 : 28, (bh - b.h * k) / 2)) - b.y * k };
   applyView(ease);
 }
-function fitIfHidden() {
-  const b = bounds(); if (!b) return;
+function isOut(b) {
   const l = b.x * view.k + view.x, t = b.y * view.k + view.y;
-  if (l < leftPad() || t < 0 || l + b.w * view.k > board.clientWidth || t + b.h * view.k > board.clientHeight - dockTop()) fit();
+  return l < leftPad() || t < 0 || l + b.w * view.k > board.clientWidth || t + b.h * view.k > board.clientHeight - dockTop();
 }
+function fitIfHidden() { const b = bounds(); if (b && isOut(b)) fit(); }
 function zoomAt(cx, cy, f, ease) {
   const k = Math.max(.25, Math.min(2.5, view.k * f));
   view.x = cx - (cx - view.x) * k / view.k; view.y = cy - (cy - view.y) * k / view.k; view.k = k; applyView(ease);
@@ -868,12 +874,14 @@ const isTyping = el => el.isContentEditable || el.matches('input,textarea,select
 const isUndo = e => (e.metaKey || e.ctrlKey) && (e.key.toLowerCase() === 'z' || e.code === 'KeyZ');
 // 앱 메뉴에 실행 취소가 없어 글자 입력의 되돌리기도 직접 부른다.
 addEventListener('keydown', e => {
-  if (!isUndo(e) || !isTyping(e.target) || ((e.target === inp || e.target === ans) && !e.target.value)) return;
+  if (!isUndo(e) || !isTyping(e.target)) return;
+  // 빈 입력 칸에서는 보드에 쓴다. 다시 실행할 보드가 없으면 되돌려 비운 글자를 살린다.
+  if ((e.target === inp || e.target === ans) && !e.target.value && (!e.shiftKey || undone.length)) return;
   e.preventDefault(); e.stopPropagation(); document.execCommand(e.shiftKey ? 'redo' : 'undo');
 }, true);
 addEventListener('keydown', e => {
   if (app.inert || $('feedback').open || $('gate').open || inSheet(e)) return;
-  if (isUndo(e)) { e.preventDefault(); return undo(); }
+  if (isUndo(e)) { e.preventDefault(); return e.shiftKey ? undoUndo() : undo(); }
   if (e.key === 'Escape') { if (drag) endDrag(e, true); closePops(); }
   if (!isTyping(e.target) && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.length === 1 && e.key !== ' ') focusInput();
 });
@@ -1349,7 +1357,7 @@ function show(id, { topic, earlier, modified, path }) {
   }
   clearTimeout(timer); clearTimeout(draftTimer);
   stopSearch(); picked.clear();
-  failed = null; owed = hintsOpen = pastOpen = clash = rescued = false; history = [];
+  failed = null; owed = hintsOpen = pastOpen = clash = rescued = false; history = []; undone = [];
   cur = id; entered = null; fromFile(topic); talk.earlier = earlier; lastSaved = JSON.stringify({ ...toFile(), draft: '' }); lastTyped = ans.value; showSaved(true);
   $('folderNow').textContent = path; inp.disabled = ans.disabled = false;
   state.pending.forEach(i => tried.add(i.id));

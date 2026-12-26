@@ -88,12 +88,13 @@ async function flow() {
     equal('하위로 들어감', await tree(), ONE);
     await drag('i4', { id: 'i1', y: .1 }, async () => check('순서를 알리는 줄', await page.locator('#world .mark').isVisible()));
     equal('순서가 바뀜', await tree(), ['여행 i4:0 i1:0 i2:0 i3:1 i5:0 i6:0', ...FLAT.slice(1)]);
-    await undo(); equal('되돌림', await tree(), ONE);
+    const SWAPPED = await tree(); await undo(); equal('되돌림', await tree(), ONE);
+    await page.keyboard.press('ControlOrMeta+Shift+KeyZ'); await settle(); equal('다시 실행', await tree(), SWAPPED); await undo();
     const depth = await page.evaluate(() => history.length);
     await drag('i1', { id: 'i2', y: .1 }); equal('제자리에 놓으면 그대로임', await tree(), ONE); equal('제자리는 되돌리기에 남지 않음', await page.evaluate(() => history.length), depth);
   });
   await step('묶음을 하위로 넣고 되돌려 놓기', async () => {
-    await drag('g3', { id: 'i1' }); await fitAll();
+    await drag('g3', { id: 'i1' }); check('넣은 뒤에도 모두 보임', await page.evaluate(() => !isOut(bounds()))); await fitAll();
     const top = await page.evaluate(() => { const i = allItems().find(o => o.text === '예산'); return i && { id: i.id, depth: i.depth, ai: i.ai, named_by: i.named_by }; });
     equal('이름이 AI가 지은 글이 됨', top && { ...top, id: '' }, { id: '', depth: 1, ai: true, named_by: 'ai' });
     equal('안의 글은 한 단계 내려감', await tree(), [`여행 i1:0 ${top.id}:1 k1:2 k2:2 i2:0 i3:1 i4:0 i5:0 i6:0`, FLAT[1]]);

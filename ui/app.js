@@ -1374,7 +1374,11 @@ function show(id, { topic, earlier, modified, path }) {
 }
 async function listTopics() {
   await saved();
-  try { shelf = (await invoke('list_topics')).topics; } catch (e) { return say(String(e), 15000); }
+  try {
+    const { topics, problems } = await invoke('list_topics');
+    shelf = topics;
+    if (problems.length) say(problems.join(' '), 30000);
+  } catch (e) { return say(String(e), 15000); }
   findTopics();
 }
 // 글과 대화의 내용은 앱이 파일을 읽어 찾고, 맞는 대화의 번호만 받는다.

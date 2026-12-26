@@ -4,6 +4,7 @@
 //! 보내도 된다는 확인, 이 컴퓨터의 절대 경로, 등록하기 전의 글은 앱 데이터 폴더에만 둔다(store.rs의 kept_dir).
 //! 경로는 화면이 정하지 못한다. 사람이 운영체제의 창에서 고른 것과 여기에 적어 둔 것만 쓴다.
 
+use crate::export;
 use crate::past::fold;
 use crate::readable;
 use crate::source::{apart, now_millis};
@@ -457,7 +458,7 @@ pub fn list_topics(app: AppHandle) -> Result<TopicList, String> {
     topics.sort_by_key(|topic| Reverse(topic.modified));
     let lost = LOST.lock().unwrap().take();
     let problems = lost.map(|kept| format!("대화 목록을 읽을 수 없어 따로 보존하고 빈 목록으로 시작합니다. 대화는 저마다의 폴더에 그대로 있으니 「다른 폴더 열기」로 그 폴더를 골라 주세요. {kept}"));
-    Ok(TopicList { topics, last: known.last, parent: known.parent, problems: problems.into_iter().collect() })
+    Ok(TopicList { topics, last: known.last, parent: known.parent, problems: problems.into_iter().chain(export::left_over(&app)).collect() })
 }
 
 fn summary(place: Place, missing: Option<String>) -> Summary {

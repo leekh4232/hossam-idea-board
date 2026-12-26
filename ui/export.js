@@ -87,6 +87,12 @@ function freezeLines(el) {
   const lines = linesOf(el.firstChild);
   el.replaceChildren(...lines.flatMap(({ text }, n) => n ? [make('br'), text] : [text])); el.style.whiteSpace = 'nowrap';
 }
+// 글꼴의 너비가 조금 달라도 표시가 다음 줄로 넘어가 아래 글을 덮지 않게, 글과 표시와 개수가 놓인 줄도 굳힌다.
+function freezeItem(el) {
+  const parts = [...el.querySelectorAll('.txt, .ai, .more')].filter(part => !part.hidden && getComputedStyle(part).position === 'static').map(part => ({ part, rect: [...part.getClientRects()].pop() }));
+  parts.forEach(({ part, rect }, n) => { if (n && rect.top + rect.height / 2 > parts[n - 1].rect.bottom) part.before(make('br')); });
+  el.style.whiteSpace = 'nowrap';
+}
 // 넘침을 감춘 span은 단추와 달리 아래 끝이 글줄에 맞춰져 표시가 위로 올라간다. 파일에서는 넘침을 감추지 않으므로 넘치는 글을 미리 줄인다.
 function freezeBadge(el) {
   const text = [...el.textContent];
@@ -124,7 +130,7 @@ const flips = (x, w, boardW) => x + w / 2 > boardW / 2 && x > 396;
 function levelHtml(level, links, floor) {
   const s = openStage(level), over = make('div'), page = links.get(level);
   try {
-    s.el.querySelectorAll('.txt').forEach(freezeLines); s.el.querySelectorAll('.ai').forEach(freezeBadge);
+    s.el.querySelectorAll('.txt').forEach(freezeLines); s.el.querySelectorAll('.ai').forEach(freezeBadge); s.el.querySelectorAll('.item').forEach(freezeItem);
     s.el.querySelectorAll('.del, .g-act').forEach(el => el.remove());
     s.el.querySelectorAll('button').forEach(el => el.replaceWith(Object.assign(make('span', el.className, el.textContent), { hidden: el.hidden })));
     // 앱 안의 번호와 편집할 때 쓰는 속성을 뺀다.

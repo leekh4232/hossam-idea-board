@@ -11,6 +11,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsStr;
 use std::rc::Rc;
 use std::sync::LazyLock;
+use unicode_normalization::UnicodeNormalization;
 
 /// 서로를 여러 번 불러오는 파일에서 끝없이 늘어나지 않게 하는 한도. 재지 않고 정했다.
 const MAX_SLIDES: usize = 1000;
@@ -350,8 +351,8 @@ impl Weaver<'_> {
 
     /// 별표처럼 여러 파일을 가리키는 모양에 맞는 파일. 불러오는 파일 자신은 뺀다.
     fn matching(&self, pattern: &str, from: &str) -> Result<Vec<String>, String> {
-        let pattern = glob(pattern).ok_or("파일을 고르는 모양을 읽지 못했습니다.")?;
-        let mut found: Vec<String> = self.markdown.iter().filter(|path| *path != from && pattern.is_match(path)).cloned().collect();
+        let pattern = glob(&pattern.nfc().collect::<String>()).ok_or("파일을 고르는 모양을 읽지 못했습니다.")?;
+        let mut found: Vec<String> = self.markdown.iter().filter(|path| *path != from && pattern.is_match(&path.nfc().collect::<String>())).cloned().collect();
         if found.is_empty() {
             return Err("맞는 MD 파일이 없습니다.".into());
         }
@@ -502,5 +503,12 @@ mod tests {
         ]);
         assert_eq!(titles, ["1", "a2", "a4", "b1", "c2", "c10", "끝"]);
         assert_eq!(notes.len(), 3, "{notes:?}");
+    }
+
+    #[test]
+    fn a_pattern_matches_names_whose_korean_is_taken_apart() {
+        let name = "deck/\u{1112}\u{116c}\u{110b}\u{1174}1.md";
+        let (titles, _) = weave_all(&[("deck/slides.md", "# 1\n\n---\nsrc: ./회의*.md\n---"), (name, "# 안")]);
+        assert_eq!(titles, ["1", "안"]);
     }
 }

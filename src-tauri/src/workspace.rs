@@ -4,6 +4,7 @@
 //! 보내도 된다는 확인, 이 컴퓨터의 절대 경로, 등록하기 전의 글은 앱 데이터 폴더에만 둔다(store.rs의 kept_dir).
 //! 경로는 화면이 정하지 못한다. 사람이 운영체제의 창에서 고른 것과 여기에 적어 둔 것만 쓴다.
 
+use crate::past::fold;
 use crate::readable;
 use crate::source::{apart, now_millis};
 use crate::store::{self, load_kept, Kept, Loaded, Talk, Topic, Turn, CONSENT, FOLDERS, PLACES, TYPING};
@@ -451,11 +452,11 @@ pub async fn find_topics(app: AppHandle, words: String) -> Result<Vec<String>, S
 }
 
 fn topics_with(app: &AppHandle, words: String) -> Result<Vec<String>, String> {
-    let words = words.to_lowercase();
+    let words = fold(&words);
     let places = registry(app, |known| known.places.clone())?;
     let holds = |place: &Place| {
-        place.title.to_lowercase().contains(&words)
-            || inner(app, &place.id).and_then(|inner| read_whole(&inner)).is_ok_and(|topic| topic.text().to_lowercase().contains(&words))
+        fold(&place.title).contains(&words)
+            || inner(app, &place.id).and_then(|inner| read_whole(&inner)).is_ok_and(|topic| fold(&topic.text()).contains(&words))
     };
     Ok(places.iter().filter(|place| holds(place)).map(|place| place.id.clone()).collect())
 }

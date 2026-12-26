@@ -903,6 +903,8 @@ const newTalk = () => ({ topic: '', skipped: [], skipped_sourced: [], turns: [],
 const talkOn = () => app.dataset.way === 'talk';
 const isSplit = () => talkOn() && !!(state.groups.length || state.pending.length || talk.turns.some(t => t.done));
 const leftPad = () => isSplit() ? (innerWidth <= 1180 ? 380 : 440) : 0;
+// 찾을 때 견주는 모습. 맥의 파일 이름처럼 자모가 풀린 한글도 같은 글로 본다. Rust의 past::fold와 같다.
+const plainWords = s => s.normalize('NFC').toLowerCase();
 const make = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls || '', textContent: text || '' });
 const button = (cls, text, run) => Object.assign(make('button', cls, text), { onclick: run });
 const findNote = id => allItems().find(i => i.id === id) || state.pending.find(i => i.id === id);

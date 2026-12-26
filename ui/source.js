@@ -481,8 +481,8 @@ function fillFoot(foot) {
   foot.replaceChildren(make('p', '', picked.length ? `고른 ${unitOf(source)} ${picked.length}개, ${chars.toLocaleString()}자` : `고른 ${unitOf(source)}가 없습니다. 보관해도 쓰이지 않습니다.`), row);
 }
 function foundPieces() {
-  const { source, find, only, related } = panel, words = find.trim().toLowerCase(), near = related && (related[source.id] || []);
-  return source.pieces.filter(p => (!only || p.picked) && (!near || near.includes(p.id)) && `${shownPiece(p).place}\n${shownPiece(p).text}`.toLowerCase().includes(words));
+  const { source, find, only, related } = panel, words = plainWords(find.trim()), near = related && (related[source.id] || []);
+  return source.pieces.filter(p => (!only || p.picked) && (!near || near.includes(p.id)) && plainWords(`${shownPiece(p).place}\n${shownPiece(p).text}`).includes(words));
 }
 function fillPieces(list) {
   const { limit } = panel, found = foundPieces();

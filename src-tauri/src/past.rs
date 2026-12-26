@@ -17,6 +17,7 @@ use std::sync::LazyLock;
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
+use unicode_normalization::UnicodeNormalization;
 
 const MAX_FOUND: usize = 12;
 const MAX_LINES: usize = 5;
@@ -176,7 +177,7 @@ pub fn hit(record: &Record, terms: &[String], search: Search) -> Option<Hit> {
 }
 
 fn matches(text: &str, terms: &[String]) -> u32 {
-    let lower = text.to_lowercase();
+    let lower = fold(text);
     terms
         .iter()
         .enumerate()
@@ -268,8 +269,13 @@ fn sentences(text: &str) -> Vec<String> {
 
 /* ---------- 찾는 말 ---------- */
 
+/// 찾을 때 견주는 모습. 맥의 파일 이름처럼 자모가 풀린 한글도 같은 글로 본다. 화면의 plainWords(ui/app.js)와 같다.
+pub fn fold(text: &str) -> String {
+    text.nfc().collect::<String>().to_lowercase()
+}
+
 pub fn word_terms(words: &str) -> Vec<String> {
-    let mut terms: Vec<String> = words.split_whitespace().map(str::to_lowercase).collect();
+    let mut terms: Vec<String> = words.split_whitespace().map(fold).collect();
     terms.sort();
     terms.dedup();
     terms.truncate(MAX_TERMS);
@@ -288,7 +294,7 @@ pub fn topic_terms(topic: &str) -> Vec<String> {
         "주제", "보드", "the", "and", "for", "with",
     ];
     let mut terms: Vec<String> = Vec::new();
-    for word in topic.to_lowercase().split(|c: char| !c.is_alphanumeric()) {
+    for word in fold(topic).split(|c: char| !c.is_alphanumeric()) {
         let stem = PARTICLES
             .iter()
             .filter_map(|particle| word.strip_suffix(particle))
@@ -710,3 +716,18 @@ static SECRETS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
     .map(|(pattern, shown)| (Regex::new(pattern).unwrap(), shown))
     .collect()
 });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 맥에서 만든 파일 이름과 복사한 글에는 한글의 자모가 풀려 있기도 하다.
+    #[test]
+    fn korean_is_found_whichever_way_it_is_composed() {
+        let (whole, apart) = ("회의 기록", "\u{1112}\u{116c}\u{110b}\u{1174} \u{1100}\u{1175}\u{1105}\u{1169}\u{11a8}");
+        for (text, words) in [(whole, apart), (apart, whole)] {
+            assert_eq!(matches(text, &word_terms(words)), 0b11);
+            assert_eq!(matches(text, &topic_terms(words)), 0b11);
+        }
+    }
+}

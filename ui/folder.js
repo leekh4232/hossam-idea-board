@@ -114,7 +114,7 @@ function folderPanel() {
   search.onsubmit = e => { e.preventDefault(); searchFolder(folder); };
   Object.assign(find, { value: panel.find, placeholder: '파일 이름에서 찾기', autocomplete: 'off', spellcheck: false }); find.setAttribute('aria-label', find.placeholder);
   const fill = () => {
-    const files = folder.files.filter(f => f.path.toLowerCase().includes(panel.find.trim().toLowerCase()));
+    const files = folder.files.filter(f => plainWords(f.path).includes(plainWords(panel.find.trim())));
     list.replaceChildren(...files.slice(0, panel.limit).map(f => fileEl(folder, f)));
     if (!files.length) list.append(make('p', '', '보일 파일이 없습니다.'));
     if (files.length > panel.limit) list.append(button('btn', `${files.length - panel.limit}개 더 있습니다. 더 보기`, () => { panel.limit += PIECES_SHOWN; fill(); }));

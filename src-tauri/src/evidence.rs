@@ -1,7 +1,7 @@
 //! 보내도 된다고 확인한 발췌와 보드의 글, 지난 작업에서 이번에 보낼 것을 고르고, AI가 근거로 든 번호를 확인한다.
 //! 대화와 만들기가 함께 쓴다. 이 컴퓨터 안에서만 고르며 AI를 부르지 않는다.
 
-use crate::past::topic_terms;
+use crate::past::{fold, topic_terms};
 use crate::read::Who;
 use crate::store::{Material, SentPiece};
 use serde::{Deserialize, Serialize};
@@ -95,14 +95,14 @@ fn size(passage: &Passage) -> usize {
 /// 관련된 것만 관련이 큰 차례로.
 fn ranked(passages: &[Passage], about: &[(&str, f64)]) -> Vec<usize> {
     let texts: Vec<String> =
-        passages.iter().map(|passage| format!("{}\n{}", passage.place, passage.text).to_lowercase()).collect();
+        passages.iter().map(|passage| fold(&format!("{}\n{}", passage.place, passage.text))).collect();
     let scores = scores(&texts, about);
     let mut related: Vec<usize> = (0..texts.len()).filter(|&n| scores[n] > 0.0).collect();
     related.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]).then(a.cmp(&b)));
     related
 }
 
-/// 글마다 about과 겹치는 만큼의 점수. 드문 낱말일수록 무겁게 센다. 겹치지 않으면 0이다. texts는 소문자여야 한다.
+/// 글마다 about과 겹치는 만큼의 점수. 드문 낱말일수록 무겁게 센다. 겹치지 않으면 0이다. texts는 fold를 거친 글이어야 한다.
 fn scores(texts: &[String], about: &[(&str, f64)]) -> Vec<f64> {
     let mut scores = vec![0.0; texts.len()];
     for (text, weight) in about {
@@ -138,7 +138,7 @@ pub fn trim_board(board: &mut Value, about: &[(&str, f64)]) -> bool {
             notes.extend(list.into_iter().enumerate().map(|(n, value)| Note { group, key, from_end: count - n, value }));
         }
     }
-    let text_of = |note: &Note| note.value["text"].as_str().or(note.value.as_str()).unwrap_or_default().to_lowercase();
+    let text_of = |note: &Note| fold(note.value["text"].as_str().or(note.value.as_str()).unwrap_or_default());
     let scores = scores(&notes.iter().map(text_of).collect::<Vec<_>>(), about);
     let mut order: Vec<usize> = (0..notes.len()).collect();
     order.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]).then(notes[a].from_end.cmp(&notes[b].from_end)));
@@ -174,7 +174,7 @@ pub fn trim_board(board: &mut Value, about: &[(&str, f64)]) -> bool {
 pub fn trim_past(past: &mut Value, about: &[(&str, f64)]) {
     for work in past.as_array_mut().into_iter().flatten().filter(|work| work["ask"] != true) {
         let Some(lines) = work["lines"].as_array_mut().filter(|lines| lines.len() > PAST_LINES) else { continue };
-        let texts: Vec<String> = lines.iter().map(|line| line.as_str().unwrap_or_default().to_lowercase()).collect();
+        let texts: Vec<String> = lines.iter().map(|line| fold(line.as_str().unwrap_or_default())).collect();
         let scores = scores(&texts, about);
         let mut order: Vec<usize> = (0..lines.len()).collect();
         order.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]).then(a.cmp(&b)));
@@ -270,5 +270,11 @@ mod tests {
         let chosen = choose(passages, &[("숙소", 1.0)], &Budget { chars: 100, pieces: 4 }).unwrap();
         assert_eq!((chosen.kept, chosen.passages.len()), (2, 1));
         assert!(chosen.passages[0].text.starts_with("숙소"));
+    }
+
+    #[test]
+    fn korean_taken_apart_is_still_related() {
+        let texts = |text: &str| Passage { source: String::new(), name: String::new(), place: String::new(), text: text.into(), who: None };
+        assert_eq!(ranked(&[texts("다른 글"), texts("\u{1112}\u{116c}\u{110b}\u{1174}")], &[("회의", 1.0)]), [1]);
     }
 }

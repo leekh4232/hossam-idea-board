@@ -1711,6 +1711,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
+ "unicode-normalization",
  "ureq",
  "url",
  "windows-sys 0.61.2",

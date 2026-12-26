@@ -329,7 +329,7 @@ function bundlePanel() {
   const chats = [...listing.chats].sort((a, b) => (b.time || 0) - (a.time || 0));
   let limit = PIECES_SHOWN;
   const fill = () => {
-    const words = find.value.trim().toLowerCase(), found = chats.filter(c => c.title.toLowerCase().includes(words));
+    const words = plainWords(find.value.trim()), found = chats.filter(c => plainWords(c.title).includes(words));
     list.replaceChildren(...found.slice(0, limit).map(head => pickRow(head.title, chatInfo(head), () => readChat(head))));
     if (!found.length) list.append(make('p', '', '제목에 찾는 말이 든 대화가 없습니다.'));
     if (found.length > limit) list.append(button('btn', `${found.length - limit}개 더 있습니다. 더 보기`, () => { limit += PIECES_SHOWN; fill(); }));

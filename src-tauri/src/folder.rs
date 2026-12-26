@@ -6,7 +6,7 @@
 use crate::ai::TALK_MATERIAL;
 use crate::evidence::{self, Passage};
 use crate::guard;
-use crate::past::topic_terms;
+use crate::past::{fold, topic_terms};
 use crate::read::Reading;
 use crate::source::{self, apart, now_millis, Batch, Fresh, From, InFolder, Missed, Origin, Source};
 use crate::store::{self, Kept, FOLDERS};
@@ -391,7 +391,7 @@ pub fn search_folder(app: AppHandle, topic: String, id: String, about: String) -
     }
     let mut files: Vec<&Item> = folder.files.iter().filter(|file| !kept.contains(&file.path)).collect();
     // 다 읽지 못할 수도 있으므로 이름에 찾는 낱말이 든 파일부터 읽는다.
-    files.sort_by_key(|file| !terms.iter().any(|term| file.path.to_lowercase().contains(term)));
+    files.sort_by_key(|file| !terms.iter().any(|term| fold(&file.path).contains(term)));
     let (read, notes) = read_all(&folder, &files);
     units.extend(read);
 
